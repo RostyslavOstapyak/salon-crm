@@ -27,7 +27,7 @@
 21. Utilization excludes break/cancelled minutes and rounds correctly
 22. Saved state is valid after all operations
 23. Reload retains saved working state
-24. 390px mobile shows day list without page overflow
+24. 390px mobile shows the same time grid as desktop, with the current-time line, without page overflow
 25. JSON export contains the locally saved client
 26. Confirmed reset starts with clean data
 27. First-run steps lead a new owner to the first booking

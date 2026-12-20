@@ -64,8 +64,9 @@ await poll(()=>evaluate('typeof S!=="undefined"&&S.clients.some(x=>x.name==="QA 
 records.push('Reload retains saved working state');
 await call('Emulation.setDeviceMetricsOverride',{width:390,height:810,deviceScaleFactor:1,mobile:true});
 await evaluate("location.hash='calendar'");await poll(()=>evaluate("document.querySelector('h1').textContent==='Календар'"));
-if(!await evaluate("getComputedStyle(document.querySelector('.mobile-view')).display!=='none'&&document.documentElement.scrollWidth<=innerWidth"))throw Error('390px calendar has horizontal overflow or no list');
-records.push('390px mobile shows day list without page overflow');
+if(!await evaluate("!!document.querySelector('.calendar-grid').offsetParent&&!!document.querySelector('.hour-track').offsetParent&&!document.querySelector('.mobile-view')&&document.documentElement.scrollWidth<=innerWidth"))throw Error('390px calendar must show the same time grid without page overflow');
+if(!await evaluate("picked!==today()||document.querySelectorAll('.staff-track .now-line').length===document.querySelectorAll('.staff-track').length&&!!document.querySelector('.hour-track .now-line span')"))throw Error('current-time line is missing on today');
+records.push('390px mobile shows the same time grid as desktop, with the current-time line, without page overflow');
 await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
 await evaluate("document.querySelector('[data-nav=settings]').click()");
 await poll(()=>evaluate("document.querySelector('h1').textContent==='Налаштування'"));

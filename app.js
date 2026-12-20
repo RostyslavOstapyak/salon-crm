@@ -34,10 +34,24 @@ function fitCalendar(){
  const top=g.querySelector('.hour-track').getBoundingClientRect().top+scrollY,spare=innerHeight-top-parseFloat(getComputedStyle(app).paddingBottom)-2;
  g.style.setProperty('--minute',Math.max(.9,spare/g.dataset.minutes)+'px');
 }
+// Red line at the current time: in the day view across every master, in the week view in today's column.
+const nowMinutes=()=>{const t=new Date();return t.getHours()*60+t.getMinutes()};
+function includeNow(range,visibleDay){if(!visibleDay)return range;const m=nowMinutes();return {from:Math.min(range.from,Math.floor(m/60)*60),to:Math.max(range.to,Math.ceil((m+1)/60)*60)}}
+function nowLine(reveal=false){
+ document.querySelectorAll('.now-line').forEach(e=>e.remove());
+ const g=$('.calendar-grid,.week-grid');if(!g||!g.dataset.from)return;
+ const m=nowMinutes(),from=+g.dataset.from;
+ if(m<from||m>from+ +g.dataset.minutes)return;
+ const mark=label=>{const e=document.createElement('div');e.className='now-line';e.style.top='calc('+(m-from)+'*var(--minute))';if(label)e.innerHTML='<span>'+C.time(m)+'</span>';return e};
+ let tracks;
+ if(g.classList.contains('calendar-grid')){if(picked!==today())return;tracks=[...g.querySelectorAll('.staff-track')]}
+ else{const k=Array.from({length:7},(_,j)=>C.add(monday(picked),j)).indexOf(today());if(k<0)return;tracks=[g.querySelectorAll('.day-track')[k]];if(reveal){const box=g.parentElement;box.scrollLeft=tracks[0].offsetLeft-(box.clientWidth-tracks[0].offsetWidth)/2}}
+ tracks.forEach(x=>x.append(mark()));g.querySelector('.hour-track').append(mark(true));
+}
 function render(){
  const p=page();app.dataset.page=p;document.querySelectorAll('[data-nav]').forEach(a=>a.dataset.nav===p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
  app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+({calendar,clients,staff:staffPage,services,economy,settings}[p]());
- fitCalendar();
+ fitCalendar();nowLine(true);
  if(p==='settings'&&window.SalonServer)window.SalonServer.mountTeam();
 }
 function bookingEntry(a){return '<div class="entry"><div class="entry-data"><strong>'+C.time(a.start)+' · '+esc(nameOf(S.clients,a.clientId))+'</strong><p class="sub">'+esc(a.serviceName)+' · '+esc(nameOf(S.staff,a.staffId))+' · '+a.duration+' хв</p></div><div class="actions">'+status(a)+b('Відкрити','edit-book',a.id,'tiny')+'</div></div>'}
@@ -67,7 +81,6 @@ function calendar(){
  (calView==='team'?'':'<div class="columns"><div class="kpi"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><p class="sub">Години салону</p></div><div class="kpi"><strong>'+count+'</strong><p class="sub">'+(calView==='week'?'Записи тижня':'Записи дня')+'</p></div><div class="kpi"><strong>'+(total.cap?Math.round(100*total.used/total.cap)+'%':'—')+'</strong><p class="sub">'+total.used+' із '+total.cap+' доступних хв</p></div></div>'+
  '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div>')+
  (calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
- (calView==='team'?'':'<div class="mobile-view stack" style="margin-top:12px">'+(staff.length?staff.map(m=>{const l=C.loadFor(S,m.id,picked),w=C.staffShift(S,m.id,picked), slots=C.free(S,m.id,picked,15).slice(0,6);return panel('<div class="line"><h3>'+esc(m.name)+'</h3><span class="badge">'+(l.percent===null?'Не працює':l.percent+'%')+'</span></div><p class="sub">'+esc(w?'Зміна '+times(w)+(w.pause?' · перерва '+times(w.pause):''):'Вихідний')+'</p>'+((canBook&&slots.length)?'<div class="slots"><span class="muted">Вільний час:</span>'+slots.map(n=>b(C.time(n),'slot',m.id+'|'+n,'tiny')).join('')+'</div>':'')+all.filter(a=>a.staffId===m.id).map(bookingEntry).join(''))}).join(''):'')+'</div>')+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
  (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'');
 }
@@ -86,6 +99,7 @@ function weekGrid(staff){
  const visible=S.bookings.filter(a=>days.includes(a.date)&&ids.has(a.staffId)&&C.occupies(a)),hs=days.map(d=>C.venue(S,d)).filter(Boolean);
  let from=hs.length?Math.floor(Math.min(...hs.map(h=>h.from))/60)*60:540,to=hs.length?Math.ceil(Math.max(...hs.map(h=>h.to))/60)*60:1140;
  if(visible.length){from=Math.min(from,...visible.map(a=>Math.floor(a.start/60)*60));to=Math.max(to,...visible.map(a=>Math.ceil((a.start+a.duration)/60)*60))}
+ ({from,to}=includeNow({from,to},days.includes(today())));
  const size=n=>'calc('+n+'*var(--minute))',pos=(x,z=0)=>'top:'+size(x-from)+';'+(z?'height:'+size(z-x)+';':'');
  let labels='',heads='',tracks='';
  for(let n=from;n<to;n+=60)labels+='<time style="'+pos(n)+'">'+C.time(n)+'</time>';
@@ -94,7 +108,7 @@ function weekGrid(staff){
   heads+='<button type="button" class="cal-head day-head'+(d===today()?' today':'')+'" data-act="open-day" data-id="'+d+'"><span>'+C.DAYS[C.day(d)]+' '+d.slice(8)+'.'+d.slice(5,7)+'</span><span class="sub">'+(C.venue(S,d)?n+' '+(n===1?'запис':'записів'):'Салон зачинено')+'</span></button>';
   tracks+='<div class="day-track">'+staff.map(m=>'<div class="lane">'+laneBands(m,d,from,to,pos)+visible.filter(a=>a.date===d&&a.staffId===m.id).map(a=>'<button type="button" class="appt week-appt '+esc(a.status)+(bad.has(a.id)?' clash':'')+'" data-act="edit-book" data-id="'+esc(a.id)+'" title="'+esc(m.name+' · '+C.time(a.start)+' · '+nameOf(S.clients,a.clientId)+' · '+a.serviceName)+'" style="'+pos(a.start,a.start+a.duration)+'border-left-color:'+m.color+'"><strong>'+C.time(a.start)+'</strong><small>'+esc(nameOf(S.clients,a.clientId))+'</small></button>').join('')+'</div>').join('')+'</div>';
  }
- return '<div class="week-legend">'+staff.map(m=>'<span><b style="background:'+m.color+'"></b>'+esc(m.name)+'</span>').join('')+'<span class="muted">Натисніть на день, щоб відкрити його докладно.</span></div><div class="calendar-scroll cal-desktop"><div class="week-grid" style="--min:'+Math.max(700,staff.length*7*52+62)+'px;--h:'+size(to-from)+'" data-minutes="'+(to-from)+'"><div class="cal-head">Час</div>'+heads+'<div class="hour-track">'+labels+'</div>'+tracks+'</div></div>';
+ return '<div class="week-legend">'+staff.map(m=>'<span><b style="background:'+m.color+'"></b>'+esc(m.name)+'</span>').join('')+'<span class="muted">Натисніть на день, щоб відкрити його докладно.</span></div><div class="calendar-scroll cal-desktop"><div class="week-grid" style="--min:'+Math.max(700,staff.length*7*52+62)+'px;--h:'+size(to-from)+'" data-minutes="'+(to-from)+'" data-from="'+from+'"><div class="cal-head">Час</div>'+heads+'<div class="hour-track">'+labels+'</div>'+tracks+'</div></div>';
 }
 function teamSchedule(){
  const days=Array.from({length:7},(_,i)=>C.add(monday(picked),i)),clash=C.impacted(S),own=isOwner(),now=today();
@@ -117,6 +131,7 @@ function grid(staff,h,all){
  let from=h?Math.floor(h.from/60)*60:540,to=h?Math.ceil(h.to/60)*60:1140;
  const visible=all.filter(C.occupies);
  if(visible.length){from=Math.min(from,...visible.map(a=>Math.floor(a.start/60)*60));to=Math.max(to,...visible.map(a=>Math.ceil((a.start+a.duration)/60)*60))}
+ ({from,to}=includeNow({from,to},picked===today()));
  const size=n=>'calc('+n+'*var(--minute))',pos=(a,z=0)=>'top:'+size(a-from)+';'+(z?'height:'+size(z-a)+';':'');
  let labels='';for(let n=from;n<to;n+=60)labels+='<time style="'+pos(n)+'">'+C.time(n)+'</time>';
  let heads='',tracks='';
@@ -129,7 +144,7 @@ function grid(staff,h,all){
   const bookings=visible.filter(a=>a.staffId===m.id).map(a=>'<button type="button" class="appt '+esc(a.status)+(bad.has(a.id)?' clash':'')+'" data-act="edit-book" data-id="'+esc(a.id)+'" title="'+esc(C.time(a.start)+' · '+nameOf(S.clients,a.clientId)+' · '+a.serviceName)+'" style="'+pos(a.start,a.start+a.duration)+'"><strong>'+C.time(a.start)+' · '+esc(nameOf(S.clients,a.clientId))+'</strong><small>'+esc(a.serviceName)+'</small></button>').join('');
   tracks+='<div class="staff-track">'+bands+cells+bookings+'</div>';
  }
- return '<div class="calendar-scroll cal-desktop"><div class="calendar-grid" style="--cols:'+staff.length+';--min:'+Math.max(280,staff.length*145+62)+'px;--h:'+size(to-from)+'" data-minutes="'+(to-from)+'"><div class="cal-head">Час</div>'+heads+'<div class="hour-track">'+labels+'</div>'+tracks+'</div></div>';
+ return '<div class="calendar-scroll cal-desktop"><div class="calendar-grid" style="--cols:'+staff.length+';--min:'+Math.max(280,staff.length*145+62)+'px;--h:'+size(to-from)+'" data-minutes="'+(to-from)+'" data-from="'+from+'"><div class="cal-head">Час</div>'+heads+'<div class="hour-track">'+labels+'</div>'+tracks+'</div></div>';
 }
 function rangeEditor(i,label,r,pauses){
  const time=(caption,name,value)=>'<label class="time"><span>'+caption+'</span>'+input(name+i,'time',value)+'</label>';
@@ -327,5 +342,5 @@ document.addEventListener('change',async e=>{
 });
 window.salonFresh=(data)=>{S=data};
 window.salonRefresh=(data)=>{S=data;render()};
-addEventListener('hashchange',render);addEventListener('resize',fitCalendar);
+addEventListener('hashchange',render);addEventListener('resize',fitCalendar);setInterval(nowLine,30000);
 render();
