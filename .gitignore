@@ -1,0 +1,6 @@
+# Реальні дані салону, резервні копії та тестовий логін — ніколи не потрапляють у Git
+server/server-data/
+*.log
+node_modules/
+.DS_Store
+Thumbs.db

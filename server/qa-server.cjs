@@ -1,0 +1,75 @@
+'use strict';
+const Core0=require('./core.js');
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),net=require('node:net');
+const C=require('./core.js'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'salon-server-test-'));
+const out=[],delay=ms=>new Promise(r=>setTimeout(r,ms));let child;
+const pass=s=>{out.push(s);console.log(out.length+'. '+s)};
+async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
+(async()=>{const p=await port(),url='http://127.0.0.1:'+p;
+ function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
+ async function stop(){if(child.exitCode===null&&!child.signalCode){const done=new Promise(r=>child.once('exit',r));child.kill();await done}}
+ const request=async(route,{method='GET',cookie='',data,origin=url}={})=>{const h={};if(cookie)h.cookie=cookie;if(method!=='GET'){h.origin=origin;h['Content-Type']='application/json'}
+ return fetch(url+route,{method,headers:h,body:method==='GET'?undefined:JSON.stringify(data??{})})};
+ async function ready(){for(let i=0;i<90;i++){try{if((await request('/api/session')).ok)return}catch{}await delay(80)}throw Error('No server')}
+ async function check(route,code,opts){const r=await request(route,opts);const j=await r.json();assert.equal(r.status,code,JSON.stringify(j));return [j,r]}
+ const post=(data,cookie)=>({method:'POST',data,cookie});
+ const put=(cookie,rev,data)=>({method:'PUT',data:{rev,data},cookie});
+ const data=async(cookie)=>(await check('/api/data',200,{cookie}))[0];
+ const getCookie=r=>r.headers.get('set-cookie').split(';')[0];
+ const ownerPassword='owner-test-only-246810',assistantPassword='reception-test-only-246810';
+ start();await ready();
+ await check('/api/data',401);assert.equal((await request('/server-data/state.json')).status,404);pass('No unauthenticated data or direct snapshot access');
+ const code=fs.readFileSync(path.join(dir,'setup-code.txt'),'utf8').trim();
+ await check('/api/setup',403,post({name:'owner',password:ownerPassword,code:'є'.repeat(36)}));
+ const [,own]=await check('/api/setup',201,post({name:'owner',password:ownerPassword,code}));let owner=getCookie(own);
+ assert.match(own.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);assert.equal(fs.existsSync(path.join(dir,'setup-code.txt')),false);
+ await check('/api/setup',409,post({name:'owner2',password:ownerPassword,code}));pass('Setup code is one-time, owner login creates a protected session');
+ await check('/api/team',201,post({name:'reception',password:assistantPassword},owner));
+ const [,rec]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));let desk=getCookie(rec);
+ await check('/api/team',403,{cookie:desk});pass('Owner creates an individual desk account; desk cannot manage accounts');
+ const s=C.sample();assert.equal((await data(owner)).rev,0);
+ await check('/api/data',200,put(owner,0,s));assert.equal((await data(desk)).data.clients[0].name,'Анна К.');
+ pass('Two independent sessions see the same clients and schedules');
+ await check('/api/data',403,{...put(owner,1,s),origin:'http://other-site.invalid'});pass('Writes from another origin are refused');
+ const t=C.dateKey(), d=C.add(t,(7-C.day(t))%7);
+ const old=await data(desk);
+ const findStart=C.free(s,'ma',d,60)[0];
+ assert(Number.isInteger(findStart));
+ function withVisit(id,clientId){const z=JSON.parse(JSON.stringify(s));z.bookings.push({id,clientId,staffId:'ma',serviceId:'classic',date:d,start:findStart,status:'booked',duration:60,price:950,serviceName:'Класичний масаж'});return z}
+ const responses=await Promise.all([request('/api/data',put(owner,old.rev,withVisit('parallel-a','n1'))),request('/api/data',put(desk,old.rev,withVisit('parallel-b','n2')))]);
+ assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+ const now=await data(owner);const z=JSON.parse(JSON.stringify(now.data));z.bookings.push({...now.data.bookings.at(-1),id:'illegal-overlap',clientId:'n3'});
+ await check('/api/data',422,put(desk,now.rev,z));pass('Concurrent edits produce one success; retry cannot double-book that slot');
+ const h=JSON.parse(JSON.stringify(now.data));h.hours[0]=null;await check('/api/data',403,put(desk,now.rev,h));await check('/api/data',200,put(owner,now.rev,h));const closed=await data(owner);assert(Core0.conflicts(closed.data).some(x=>x.booking.id.startsWith('parallel-')),'schedule change must surface conflicts, not be refused');const back=JSON.parse(JSON.stringify(closed.data));back.hours=now.data.hours;await check('/api/data',200,put(owner,closed.rev,back));pass('Schedule changes are owner-only; they are saved and reported as conflicts instead of being refused');
+ {const fresh=await data(owner),e=JSON.parse(JSON.stringify(fresh.data));e.expenses=[{id:'x1',date:'2026-11-03',category:'Оренда',amount:1000,note:''}];
+  await check('/api/data',403,put(desk,fresh.rev,e));await check('/api/data',200,put(owner,fresh.rev,e));
+  const cur=await data(owner),bad=JSON.parse(JSON.stringify(cur.data));bad.expenses[0].amount=-5;await check('/api/data',422,put(owner,cur.rev,bad));
+  const rate=JSON.parse(JSON.stringify(cur.data));rate.staff[0].rate=150;await check('/api/data',403,put(desk,cur.rev,rate));
+  pass('Expenses and pay rates are owner-only and validated on server');}
+ {const Core=require('./core.js'),s=Core.empty();s.staff=[{id:'p',name:'P',color:'#112233',rate:100,percent:20,week:Array.from({length:7},()=>Core.row(600,1080,Core.row(780,840))),overrides:{}}];
+  s.services=[{id:'a',name:'A',duration:60,price:1000,staffIds:['p']}];s.clients=[{id:'c',name:'C',phone:'0501234567'}];
+  s.bookings=[['2026-11-02','done'],['2026-11-03','done'],['2026-11-03','cancelled'],['2026-11-04','booked']].map(([date,status],i)=>({id:'b'+i,date,clientId:'c',staffId:'p',serviceId:'a',start:600+i*60,status,duration:60,serviceName:'A',price:1000}));
+  s.expenses=[{id:'e',date:'2026-11-10',category:'Оренда',amount:500,note:''}];assert(Core.valid(s));
+  const e=Core.econ(s,'2026-11','2026-12-01'),p=e.staff[0];
+  assert.equal(p.minutes,25*7*60);assert.equal(p.base,25*7*100);assert.equal(p.revenue,2000);assert.equal(p.share,400);assert.equal(p.pay,p.base+400);assert.equal(e.pending,1);assert.equal(e.profit,2000-p.pay-500);
+  assert.equal(Core.econ(s,'2026-11','2026-11-05').staff[0].minutes,4*7*60);
+  pass('Pay = hours x rate + percent of completed services; cancelled and unfinished bookings excluded');}
+ const b=fs.readdirSync(path.join(dir,'backups'));assert(b.length>=4);
+ assert(b.map(n=>JSON.parse(fs.readFileSync(path.join(dir,'backups',n),'utf8'))).some(v=>v.data.demo&&v.rev===1));
+ assert(!fs.readFileSync(path.join(dir,'state.json'),'utf8').includes(ownerPassword));pass('Backups preserve prior valid state; database does not contain raw passwords');
+ const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
+ const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
+ await check('/api/password',401,post({current:assistantPassword,password:newPassword}));
+ await check('/api/password',403,change('wrong-password-here',newPassword));await check('/api/password',422,change(assistantPassword,'short'));await check('/api/password',422,change(assistantPassword,assistantPassword));
+ const oldDesk=desk,[,changed]=await check('/api/password',200,change(assistantPassword,newPassword));desk=getCookie(changed);
+ await check('/api/data',200,{cookie:desk});await check('/api/data',401,{cookie:oldDesk});await check('/api/data',401,{cookie:getCookie(second)});await check('/api/data',200,{cookie:owner});
+ await check('/api/login',401,post({name:'reception',password:assistantPassword}));await check('/api/login',200,post({name:'reception',password:newPassword}));
+ pass('Password change needs the current password and signs out other devices of that account only');
+ await check('/api/team/disable',200,post({name:'reception'},owner));await check('/api/data',401,{cookie:desk});pass('Disabling an account immediately revokes its active session');
+ await stop();start();await ready();await check('/api/data',401,{cookie:owner});
+ const [,r]=await check('/api/login',200,post({name:'owner',password:ownerPassword}));owner=getCookie(r);
+ assert((await data(owner)).data.bookings.some(a=>a.id.startsWith('parallel-')));pass('Restart preserves records without preserving sessions');
+ const bt=spawn(process.execPath,['--expose-internals',path.join(__dirname,'qa-browser.cjs')],{env:{...process.env,SALON_TEST_ORIGIN:url},stdio:'inherit',windowsHide:true});
+ const bc=await new Promise(r=>bt.once('exit',r));assert.equal(bc,0,'Browser tests');
+ console.log('PASS '+out.length);
+})().catch(e=>{console.error(e.stack);process.exitCode=1}).finally(()=>{if(child&&child.exitCode===null)child.kill()});
