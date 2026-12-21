@@ -82,7 +82,8 @@ function calendar(){
  '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div>')+
  (calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
- (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'');
+ (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'')+
+ (ready?b('+','new-book','','primary fab').replace('<button','<button aria-label="Новий запис"'):'');
 }
 function laneBands(m,d,from,to,pos){
  const h=C.venue(S,d),w=C.staffShift(S,m.id,d);let out='',last=from;

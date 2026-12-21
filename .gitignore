@@ -4,3 +4,8 @@ server/server-data/
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Локальні нотатки, не публікуються
+IDEAS.md
+INTERVIEW.md
+CLAUDE.md
