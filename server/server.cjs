@@ -92,6 +92,11 @@ async function body(req){
  if(!b||typeof b!=='object'||Array.isArray(b))fail(400,'Некоректні дані.');return b;
 }
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Pay rates and expenses never leave the server for non-owners.
+function visible(data,who){
+ if(who.role==='owner')return data;
+ const {expenses,...rest}=data;return {...rest,staff:data.staff.map(({rate,percent,...m})=>m)};
+}
 function checkCalendar(next,prev){
  if(!Core.valid(next))fail(422,'Некоректні дані календаря.');
  const current=new Map(prev.bookings.map(x=>[x.id,x]));
@@ -154,18 +159,22 @@ async function route(req,res){
    for(const [key,v] of sessions)if(v.name===who.name)sessions.delete(key);
    failures.delete(ip);session(req,res,who);return respond(res,200,{ok:true});
   }
-  if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:state.data});
+  if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:visible(state.data,who)});
   if(method==='PUT'&&p==='/api/data'){
    const b=await body(req);
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(b.rev!==state.rev)fail(409,'Інший працівник уже змінив дані. Оновлено базу; перевірте та збережіть ще раз.');
    if(!b.data||typeof b.data!=='object')fail(422,'Некоректні дані календаря.');
+   let next=b.data;
    if(who.role!=='owner'){
-    if(!['hours','staff','services','demo','expenses','shift'].every(k=>same(state.data[k],b.data[k]))||!['clients','bookings'].every(k=>Array.isArray(b.data[k])&&state.data[k].every(x=>b.data[k].some(y=>x.id===y.id))))fail(403,'Редагувати графік, послуги та видаляти дані може лише власник.');
+    const seen=visible(state.data,who);
+    if(!['hours','staff','services','demo','expenses','shift'].every(k=>same(seen[k],b.data[k]))||!['clients','bookings'].every(k=>Array.isArray(b.data[k])&&state.data[k].every(x=>b.data[k].some(y=>x.id===y.id))))fail(403,'Редагувати графік, послуги та видаляти дані може лише власник.');
+    // Only clients and bookings are taken from them; the rest, hidden values included, stays as stored.
+    next={...state.data,clients:b.data.clients,bookings:b.data.bookings};
    }
-   checkCalendar(b.data,state.data);
-   if(same(state.data,b.data))return respond(res,200,{rev:state.rev});
-   commit({...state,rev:state.rev+1,data:b.data},who.name,'calendar-update',changes(state.data,b.data));
+   checkCalendar(next,state.data);
+   if(same(state.data,next))return respond(res,200,{rev:state.rev});
+   commit({...state,rev:state.rev+1,data:next},who.name,'calendar-update',changes(state.data,next));
    return respond(res,200,{rev:state.rev});
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');

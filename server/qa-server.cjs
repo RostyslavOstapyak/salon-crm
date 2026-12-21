@@ -37,10 +37,10 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const old=await data(desk);
  const findStart=C.free(s,'ma',d,60)[0];
  assert(Number.isInteger(findStart));
- function withVisit(id,clientId){const z=JSON.parse(JSON.stringify(s));z.bookings.push({id,clientId,staffId:'ma',serviceId:'classic',date:d,start:findStart,status:'booked',duration:60,price:950,serviceName:'Класичний масаж'});return z}
- const responses=await Promise.all([request('/api/data',put(owner,old.rev,withVisit('parallel-a','n1'))),request('/api/data',put(desk,old.rev,withVisit('parallel-b','n2')))]);
+ function withVisit(base,id,clientId){const z=JSON.parse(JSON.stringify(base));z.bookings.push({id,clientId,staffId:'ma',serviceId:'classic',date:d,start:findStart,status:'booked',duration:60,price:950,serviceName:'Класичний масаж'});return z}
+ const responses=await Promise.all([request('/api/data',put(owner,old.rev,withVisit(s,'parallel-a','n1'))),request('/api/data',put(desk,old.rev,withVisit(old.data,'parallel-b','n2')))]);
  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
- const now=await data(owner);const z=JSON.parse(JSON.stringify(now.data));z.bookings.push({...now.data.bookings.at(-1),id:'illegal-overlap',clientId:'n3'});
+ const now=await data(owner);const z=(await data(desk)).data;z.bookings.push({...now.data.bookings.at(-1),id:'illegal-overlap',clientId:'n3'});
  await check('/api/data',422,put(desk,now.rev,z));pass('Concurrent edits produce one success; retry cannot double-book that slot');
  const h=JSON.parse(JSON.stringify(now.data));h.hours[0]=null;await check('/api/data',403,put(desk,now.rev,h));await check('/api/data',200,put(owner,now.rev,h));const closed=await data(owner);assert(Core0.conflicts(closed.data).some(x=>x.booking.id.startsWith('parallel-')),'schedule change must surface conflicts, not be refused');const back=JSON.parse(JSON.stringify(closed.data));back.hours=now.data.hours;await check('/api/data',200,put(owner,closed.rev,back));pass('Schedule changes are owner-only; they are saved and reported as conflicts instead of being refused');
  {const fresh=await data(owner),e=JSON.parse(JSON.stringify(fresh.data));e.expenses=[{id:'x1',date:'2026-11-03',category:'Оренда',amount:1000,note:''}];
@@ -61,7 +61,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  assert(!fs.readFileSync(path.join(dir,'state.json'),'utf8').includes(ownerPassword));pass('Backups preserve prior valid state; database does not contain raw passwords');
  {const cur=await data(owner),next=()=>JSON.parse(JSON.stringify(cur.data));
   await check('/api/team',403,post({name:'intruder',password:assistantPassword},desk));await check('/api/team/disable',403,post({name:'reception'},desk));
-  for(const edit of [d=>d.staff.push({...d.staff[0],id:'new-person'}),d=>d.staff[0].name='X',d=>d.services[0].price=1,d=>d.hours[1]=null,d=>d.demo=!d.demo,d=>d.shift={days:[true,true,true,true,true,false,false],from:600,to:900,pause:null},d=>d.expenses=[],d=>d.clients.pop(),d=>d.bookings.pop()]){const d=next();edit(d);await check('/api/data',403,put(desk,cur.rev,d))}
+  const seen=(await data(desk)).data;
+  for(const edit of [d=>d.staff.push({...d.staff[0],id:'new-person'}),d=>d.staff[0].name='X',d=>d.services[0].price=1,d=>d.hours[1]=null,d=>d.demo=!d.demo,d=>d.shift={days:[true,true,true,true,true,false,false],from:600,to:900,pause:null},d=>d.expenses=[],d=>d.clients.pop(),d=>d.bookings.pop()]){const d=JSON.parse(JSON.stringify(seen));edit(d);await check('/api/data',403,put(desk,cur.rev,d))}
   assert.equal((await data(owner)).rev,cur.rev);pass('Desk account gets 403 on every owner-only action');
   const linked=next();linked.staff.push({...linked.staff[0],id:'adm',role:'admin',login:'reception'});await check('/api/data',403,put(desk,cur.rev,linked));
   const twice=JSON.parse(JSON.stringify(linked));twice.staff.push({...twice.staff.at(-1),id:'adm2'});await check('/api/data',422,put(owner,cur.rev,twice));
@@ -75,6 +76,15 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert(audit.some(a=>a.items?.some(i=>i.type==='accounts'))&&audit.some(a=>a.items?.some(i=>i.type==='expenses')));
   const text=JSON.stringify(audit);assert(!text.includes('0509998877')&&!text.includes(ownerPassword)&&!text.includes(assistantPassword));
   pass('Action journal records changes without phones or passwords, owner only');}
+ {const hidden=d=>({pay:d.staff.map(m=>[m.id,m.rate,m.percent]),expenses:d.expenses});
+  const before=(await data(owner)).data,view=await data(desk);
+  assert(before.expenses.length&&before.staff.some(m=>m.rate)&&before.staff.some(m=>m.percent));
+  assert(!/"(rate|percent|expenses)"/.test(JSON.stringify(view))&&C.valid(view.data));
+  for(const edit of [d=>d.staff[0].percent=99,d=>d.expenses=before.expenses,d=>d.staff.pop()]){const d=JSON.parse(JSON.stringify(view.data));edit(d);await check('/api/data',403,put(desk,view.rev,d))}
+  view.data.clients.push({id:'keep',name:'Збереження Тест',phone:'0507776655'});await check('/api/data',200,put(desk,view.rev,view.data));
+  const after=(await data(owner)).data;assert.deepEqual(hidden(after),hidden(before));assert(after.clients.some(c=>c.id==='keep'));
+  const [{audit}]=await check('/api/audit',200,{cookie:owner});assert.deepEqual(audit[0].items,[{type:'clients',text:'Додано клієнта: Збереження Тест'}]);
+  pass('Desk account never receives pay or expenses, and saving keeps them intact');}
  const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
  const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
  await check('/api/password',401,post({current:assistantPassword,password:newPassword}));
