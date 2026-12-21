@@ -30,7 +30,7 @@ function grid(staff,h,all){
   heads+='<div class="cal-head"><span class="dot" style="background:'+m.color+'"></span> '+esc(m.name)+'<span class="sub">'+(z.percent===null?'Не працює':z.percent+'% · '+z.used+'/'+z.cap+' хв')+'</span></div>';
   let cells='';
   const bands=laneBands(m,picked,from,to,pos);
-  for(const v of seg)for(let n=Math.ceil(v.from/15)*15;n<v.to;n+=15){if(!C.slotProblem(S,{date:picked,staffId:m.id,start:n,duration:Math.min(15,v.to-n)}))cells+='<button type="button" class="cell" data-act="slot" data-id="'+esc(m.id+'|'+n)+'" aria-label="'+esc(m.name+' '+C.time(n))+'" style="'+pos(n,Math.min(n+15,v.to))+'">+ '+C.time(n)+'</button>'}
+  if(can('bookEdit')&&ownCard(m.id))for(const v of seg)for(let n=Math.ceil(v.from/15)*15;n<v.to;n+=15){if(!C.slotProblem(S,{date:picked,staffId:m.id,start:n,duration:Math.min(15,v.to-n)}))cells+='<button type="button" class="cell" data-act="slot" data-id="'+esc(m.id+'|'+n)+'" aria-label="'+esc(m.name+' '+C.time(n))+'" style="'+pos(n,Math.min(n+15,v.to))+'">+ '+C.time(n)+'</button>'}
   const bookings=visible.filter(a=>a.staffId===m.id).map(a=>'<button type="button" class="appt '+esc(a.status)+(bad.has(a.id)?' clash':'')+'" data-act="edit-book" data-id="'+esc(a.id)+'" title="'+esc(C.time(a.start)+' · '+nameOf(S.clients,a.clientId)+' · '+a.serviceName)+'" style="'+pos(a.start,a.start+a.duration)+'"><strong>'+C.time(a.start)+' · '+esc(nameOf(S.clients,a.clientId))+'</strong><small>'+esc(a.serviceName)+'</small></button>').join('');
   tracks+='<div class="staff-track">'+bands+cells+bookings+'</div>';
  }

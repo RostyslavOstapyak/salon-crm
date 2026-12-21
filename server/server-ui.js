@@ -11,7 +11,10 @@ async function api(url,method='GET',body){
  return j;
 }
 function input(title,name,type='text',more=''){return '<label class="field full">'+title+'<input name="'+name+'" type="'+type+'" required '+more+'></label>'}
-const eventNames={'owner-created':'Створено власника','calendar-update':'Оновлено дані','password-changed':'Змінено свій пароль','team-account-created':'Створено акаунт','team-account-disabled':'Відключено акаунт'};
+const eventNames={'owner-created':'Створено власника','calendar-update':'Оновлено дані','password-changed':'Змінено свій пароль','team-account-created':'Створено акаунт','team-account-disabled':'Відключено акаунт','team-role-changed':'Змінено роль','roles-updated':'Змінено права ролей'};
+// Sections of the permission matrix: title, then [permission, label].
+const matrix=[['Записи',[['bookView','Перегляд'],['bookEdit','Редагування'],['bookCancel','Скасування'],['bookOwn','Лише свої']]],['Клієнти',[['clientView','Перегляд'],['clientEdit','Редагування']]],['Команда й графіки',[['teamView','Перегляд'],['teamEdit','Редагування']]],['Послуги',[['serviceView','Перегляд'],['serviceEdit','Редагування']]],['Економіка',[['economy','Повний доступ']]]];
+const roleCard=r=>'<fieldset class="role-card" data-role="'+E(r.id)+'"><legend>'+E(r.name)+'</legend>'+(r.id==='admin'||r.id==='master'?'':'<button type="button" class="btn tiny danger" data-remove>Видалити роль</button>')+'<label class="field">Назва<input data-name maxlength="40" value="'+E(r.name)+'"></label>'+matrix.map(([title,list])=>'<p class="sub">'+title+'</p><div class="checklist">'+list.map(([k,l])=>'<label><input type="checkbox" data-perm="'+k+'"'+(r.perms[k]?' checked':'')+'> '+l+'</label>').join('')+'</div>').join('')+'</fieldset>';
 const journalTypes={clients:'Клієнти',bookings:'Записи',schedule:'Графіки',staff:'Працівники',services:'Послуги',expenses:'Витрати',accounts:'Акаунти'};
 async function journalDialog(){
  let audit;try{({audit}=await api('/api/audit'))}catch(e){toast.textContent=e.message;return}
@@ -41,21 +44,39 @@ try{
   try{rev=(await api('/api/data','PUT',{rev,data})).rev}
   catch(e){if(e.status===401){location.reload();throw e}if(e.status===409){const latest=await api('/api/data');rev=latest.rev;if(typeof window.salonFresh==='function')window.salonFresh(latest.data)}throw e}
  },teamHTML(){
-  return '<section class="panel" id="team"><h2>Облікові записи для входу</h2><p class="sub">Адміністратор бачить календар і клієнтів. «Команда», послуги, економіка й налаштування лишаються за власником. Щоб пов’язати обліковий запис із працівником, виберіть тут його картку з посадою «Адміністратор» (картки додаються в розділі «Команда»).</p><div id="team-list"></div><form id="team-form" class="form-grid">'+input('Логін працівника','name','text','maxlength="32"')+input('Початковий пароль','password','password','minlength="12" maxlength="160" autocomplete="new-password"')+'<div class="error full" role="alert"></div><button class="btn primary full">Додати обліковий запис</button></form><button type="button" class="btn" id="journal">Журнал дій</button></section>';
+  return '<section class="panel" id="team"><h2>Облікові записи для входу</h2><p class="sub">Що бачить і змінює акаунт, визначає його роль (права нижче). Налаштування й акаунти лишаються за власником. Щоб пов’язати акаунт із працівником, виберіть його картку (картки додаються в розділі «Команда»).</p><div id="team-list"></div><form id="team-form" class="form-grid">'+input('Логін працівника','name','text','maxlength="32"')+input('Початковий пароль','password','password','minlength="12" maxlength="160" autocomplete="new-password"')+'<label class="field full">Роль<select name="role"></select></label><div class="error full" role="alert"></div><button class="btn primary full">Додати обліковий запис</button></form><button type="button" class="btn" id="journal">Журнал дій</button></section><section class="panel" id="roles"><h2>Ролі та права</h2><p class="sub">Власник завжди має повний доступ. «Лише свої» показує записи тільки з пов’язаної картки працівника.</p><div id="role-list"></div><div class="error" role="alert"></div><div class="actions"><button type="button" class="btn" id="role-add">+ Роль</button><button type="button" class="btn primary" id="role-save">Зберегти ролі</button></div></section>';
  },async mountTeam(){
  const pane=document.querySelector('#team');if(!pane||pane.dataset.mounted)return;pane.dataset.mounted='yes';
  const list=pane.querySelector('#team-list'),f=pane.querySelector('#team-form'),er=f.querySelector('.error'),btn=f.querySelector('button');
- const card=x=>{const own=S.staff.filter(m=>m.role==='admin');return own.length?'<label class="field">Картка працівника<select data-link="'+E(x.name)+'">'+opt('','Не вибрано','')+own.map(m=>opt(m.id,m.name,own.find(v=>v.login===x.name)?.id||'')).join('')+'</select></label>':''};
- async function reload(){const {users}=await api('/api/team');list.innerHTML=users.map(x=>'<div class="entry"><div><strong>'+E(x.name)+'</strong><p class="sub">'+(x.role==='owner'?'Власник':(x.enabled?C.roles.admin:'Доступ відключений'))+'</p></div>'+(x.role!=='owner'&&x.enabled?card(x):'')+(x.role==='reception'&&x.enabled?'<button type="button" class="btn tiny danger" data-disable="'+E(x.name)+'">Відключити</button>':'')+'</div>').join('')}
+ let users=[],roles=[];
+ const rolesPane=document.querySelector('#roles'),box=rolesPane.querySelector('#role-list'),roleError=rolesPane.querySelector('.error');
+ const roleOptions=id=>roles.map(r=>opt(r.id,r.name,id)).join('');
+ const drawRoles=()=>{box.innerHTML=roles.map(roleCard).join('')};
+ const card=x=>{const own=S.staff;return own.length?'<label class="field">Картка працівника<select data-link="'+E(x.name)+'">'+opt('','Не вибрано','')+own.map(m=>opt(m.id,m.name,own.find(v=>v.login===x.name)?.id||'')).join('')+'</select></label>':''};
+ async function reload(){({users,roles}=await api('/api/team'));f.elements.role.innerHTML=roleOptions(f.elements.role.value||'admin');drawRoles();list.innerHTML=users.map(x=>'<div class="entry"><div><strong>'+E(x.name)+'</strong><p class="sub">'+(x.role==='owner'?'Власник':(x.enabled?E(roles.find(r=>r.id===x.role)?.name||'Без ролі'):'Доступ відключений'))+'</p></div>'+(x.role!=='owner'&&x.enabled?'<label class="field">Роль<select data-user-role="'+E(x.name)+'">'+roleOptions(x.role)+'</select></label>':'')+(x.role!=='owner'&&x.enabled?card(x):'')+(x.role!=='owner'&&x.enabled?'<button type="button" class="btn tiny danger" data-disable="'+E(x.name)+'">Відключити</button>':'')+'</div>').join('')}
  f.addEventListener('submit',async e=>{e.preventDefault();er.textContent='';btn.disabled=true;try{await api('/api/team','POST',Object.fromEntries(new FormData(f)));f.reset();await reload()}catch(ex){er.textContent=ex.message}finally{btn.disabled=false}});
- list.addEventListener('change',async e=>{const s=e.target.closest('[data-link]');if(!s)return;er.textContent='';const n=clone(S);for(const m of n.staff){if(m.login===s.dataset.link)delete m.login;if(m.id===s.value)m.login=s.dataset.link}try{await saveServer(n);notify('Зміни збережено.')}catch(ex){er.textContent=ex.message}await reload()});
+ list.addEventListener('change',async e=>{const r=e.target.closest('[data-user-role]');if(r){er.textContent='';try{await api('/api/team/role','POST',{name:r.dataset.userRole,role:r.value});notify('Роль змінено.')}catch(ex){er.textContent=ex.message}return reload()}const s=e.target.closest('[data-link]');if(!s)return;er.textContent='';const n=clone(S);for(const m of n.staff){if(m.login===s.dataset.link)delete m.login;if(m.id===s.value)m.login=s.dataset.link}try{await saveServer(n);notify('Зміни збережено.')}catch(ex){er.textContent=ex.message}await reload()});
  list.addEventListener('click',async e=>{const b=e.target.closest('[data-disable]');if(b&&confirm('Відключити доступ для '+b.dataset.disable+'?')){b.disabled=true;try{await api('/api/team/disable','POST',{name:b.dataset.disable});await reload()}catch(ex){er.textContent=ex.message;b.disabled=false}}});
+ box.addEventListener('change',e=>{
+  const set=e.target.closest('[data-role]'),r=roles.find(v=>v.id===set.dataset.role),k=e.target.dataset.perm;
+  if(!k){r.name=e.target.value;return}
+  r.perms[k]=e.target.checked;
+  for(const [edit,view] of Object.entries(C.permNeeds)){if(k===edit&&r.perms[k])r.perms[view]=true;if(k===view&&!r.perms[k])r.perms[edit]=false}
+  for(const i of set.querySelectorAll('[data-perm]'))i.checked=r.perms[i.dataset.perm];
+ });
+ box.addEventListener('click',e=>{
+  if(!e.target.closest('[data-remove]'))return;const id=e.target.closest('[data-role]').dataset.role,busy=users.filter(u=>u.enabled&&u.role===id);
+  if(busy.length)return openDialog('Роль не можна видалити','<p>Спершу призначте іншу роль цим людям:</p><ul>'+busy.map(u=>'<li>'+E(S.staff.find(m=>m.login===u.name)?.name||u.name)+' ('+E(u.name)+')</li>').join('')+'</ul>');
+  roles=roles.filter(r=>r.id!==id);drawRoles();roleError.textContent='Роль прибрано. Натисніть «Зберегти ролі».';
+ });
+ rolesPane.querySelector('#role-add').onclick=()=>{let n=1;while(roles.some(r=>r.name==='Нова роль '+n))n++;roles.push({id:C.id(),name:'Нова роль '+n,perms:Object.fromEntries(C.permKeys.map(k=>[k,false]))});drawRoles()};
+ rolesPane.querySelector('#role-save').onclick=async()=>{roleError.textContent='';try{await api('/api/roles','PUT',{roles});notify('Ролі збережено.');await reload()}catch(ex){roleError.textContent=ex.message}};
  pane.querySelector('#journal').onclick=journalDialog;
  try{await reload()}catch(ex){er.textContent=ex.message}
  }};
  window.SalonServer=ctl;
  function passwordDialog(){
-  openDialog('Мій пароль','<p class="sub">Логін: '+E(d.user.name)+'. Після зміни інші пристрої з цим логіном вийдуть із CRM.</p><form id="password-form" class="form-grid">'+input('Поточний пароль','current','password','maxlength="160" autocomplete="current-password"')+input('Новий пароль, від 12 символів','password','password','minlength="12" maxlength="160" autocomplete="new-password"')+input('Новий пароль ще раз','repeat','password','maxlength="160" autocomplete="new-password"')+'<div class="error full" role="alert"></div><button class="btn primary full">Змінити пароль</button></form>');
+  openDialog('Мій пароль','<p class="sub">Логін: '+E(d.user.name)+'. Після зміни інші пристрої з цим логіном вийдуть із CRM.</p><form id="password-form" class="form-grid">'+input('Поточний пароль','current','password','maxlength="160" autocomplete="current-password"')+input('Новий пароль, від 12 символів','password','password','minlength="12" maxlength="160" autocomplete="new-password"')+input('Новий пароль ще раз','repeat','password','maxlength="160" autocomplete="new-password"')+'<label class="field full">Роль<select name="role"></select></label><div class="error full" role="alert"></div><button class="btn primary full">Змінити пароль</button></form>');
   const f=document.querySelector('#password-form'),er=f.querySelector('.error'),btn=f.querySelector('button');
   f.addEventListener('submit',async e=>{e.preventDefault();const {current,password,repeat}=Object.fromEntries(new FormData(f));er.textContent='';
    if(password!==repeat){er.textContent='Нові паролі не збігаються.';return}
@@ -64,10 +85,10 @@ try{
  const meta=sidebar.querySelector('.local');meta.innerHTML='<span class="chip" title="Поточний користувач">● '+E(d.user.name)+'</span><div class="account-actions"><button type="button" id="my-password" class="btn tiny" title="Змінити мій пароль">Пароль</button><button type="button" id="server-logout" class="btn tiny">Вийти</button></div>';
  sidebar.querySelector('#my-password').onclick=passwordDialog;
  sidebar.querySelector('#server-logout').onclick=async()=>{try{await api('/api/logout','POST');location.reload()}catch(e){toast.textContent=e.message}};
- if(d.user.role!=='owner')for(const k of ['staff','services','economy','settings'])sidebar.querySelector('[data-nav='+k+']').remove();
+ if(d.user.role!=='owner')for(const [k,p] of [['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['economy','economy'],['settings']])if(!d.user.perms[p])sidebar.querySelector('[data-nav='+k+']').remove();
  for(const tag of document.querySelectorAll('script[data-src]')){const script=document.createElement('script');script.src=tag.dataset.src;script.async=false;document.body.append(script)}
  setInterval(async()=>{if(document.hidden||document.querySelector('#dialog').open||document.activeElement?.matches('input,select,textarea'))return;
-  try{const updated=await api('/api/data');if(updated.rev>rev&&window.salonRefresh){rev=updated.rev;window.salonRefresh(updated.data)}}catch(e){if(e.status===401)location.reload()}
+  try{const updated=await api('/api/data');if(JSON.stringify(updated.user)!==JSON.stringify(d.user))return location.reload();if(updated.rev>rev&&window.salonRefresh){rev=updated.rev;window.salonRefresh(updated.data)}}catch(e){if(e.status===401)location.reload()}
  },10000);
 }catch(e){app.innerHTML='<section class="panel"><h1>Не вдалося відкрити CRM</h1><p>'+E(e.message)+'</p><a href="/">Спробувати ще раз</a></section>'}
 })();

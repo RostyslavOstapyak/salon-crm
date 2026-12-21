@@ -1,6 +1,11 @@
 'use strict';
 // Запис клієнта: діалог і збереження.
+function bookingView(a){
+ openDialog('Запис','<p><strong>'+esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration)+'</strong></p><p>'+esc(nameOf(S.clients,a.clientId))+' · '+esc(a.serviceName)+' · '+esc(nameOf(S.staff,a.staffId))+'</p><p>'+status(a)+'</p>'+(can('bookCancel')&&ownCard(a.staffId)&&C.active(a)?'<div class="form-actions">'+b('Скасувати запис','cancel-book',a.id,'danger')+'</div>':''));
+}
 function bookingDialog(old=null,staffId='',start=null){
+ if(old&&(!can('bookEdit')||!ownCard(old.staffId)))return bookingView(old);
+ if(!can('bookEdit'))return;
  if(!masters().length||!S.services.length)return openDialog('Потрібні майстер і послуга',!isOwner()?'<p class="sub">Власник ще не додав майстрів або послуги.</p>':'<p class="sub">Додайте майстра й послугу у відповідних розділах.</p><div class="actions"><a class="btn" href="#staff" data-act="close">Майстри</a><a class="btn" href="#services" data-act="close">Послуги</a></div>');
  const choice=old?.serviceId||S.services.find(x=>x.staffIds.includes(staffId))?.id||S.services[0].id;
  const m=old?.staffId||staffId||find(S.services,choice).staffIds[0]||'';
@@ -9,13 +14,13 @@ function bookingDialog(old=null,staffId='',start=null){
  const client=old?.clientId||'';
  const x=old?status(old)+' <span class="muted">'+esc(old.serviceName)+' · '+old.duration+' хв · '+fmt(old.price)+'</span>':'';
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
- field('Клієнт',select('clientId',opt('','Виберіть клієнта',client)+opt('__new','+ Новий клієнт',client)+S.clients.slice().sort((a,b)=>a.name.localeCompare(b.name,'uk')).map(c=>opt(c.id,c.name+' · '+c.phone,client)).join('')),true)+
+ field('Клієнт',select('clientId',opt('','Виберіть клієнта',client)+(can('clientEdit')?opt('__new','+ Новий клієнт',client):'')+S.clients.slice().sort((a,b)=>a.name.localeCompare(b.name,'uk')).map(c=>opt(c.id,c.name+(can('clientView')?' · '+c.phone:''),client)).join('')),true)+
  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',input('inlineName','text','','maxlength="120"'))+field('Телефон',input('inlinePhone','tel','','maxlength="40"'))+'</div>'+
- field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().map(x=>opt(x.id,x.name,m)).join('')))+
+ field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().filter(x=>ownCard(x.id)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
- field('Статус',select('status',Object.entries(C.statuses).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
+ field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
  '<div class="full"><div id="slot-hints" class="slots"></div></div>',old?'Зберегти зміни':'Створити запис'));
- if(!client&&!S.clients.length)db.querySelector('[name=clientId]').value='__new';
+ if(!client&&!S.clients.length&&can('clientEdit'))db.querySelector('[name=clientId]').value='__new';
  bookingFields(db.querySelector('form'),old);
 }
 function bookingFields(f,old){
@@ -25,7 +30,7 @@ function bookingFields(f,old){
  const srv=find(S.services,f.elements.serviceId.value);
  const validStaff=x=>srv?.staffIds.includes(x.id)||(old?.serviceId===srv?.id&&old?.staffId===x.id);
  const m=f.elements.staffId, prev=m.value;
- m.innerHTML=opt('','Виберіть майстра','')+masters().filter(validStaff).map(x=>opt(x.id,x.name,prev)).join('');
+ m.innerHTML=opt('','Виберіть майстра','')+masters().filter(x=>ownCard(x.id)&&validStaff(x)).map(x=>opt(x.id,x.name,prev)).join('');
  if(!m.value&&m.options.length===2)m.selectedIndex=1;
  const d=f.elements.date.value, dur=old&&old.serviceId===srv?.id?old.duration:srv?.duration;
  const slots=dur&&C.dateOK(d)&&m.value?C.free(old?{...S,bookings:S.bookings.filter(a=>a.id!==old.id)}:S,m.value,d,dur):[];
@@ -50,6 +55,7 @@ Object.assign(actions,{
  'new-book':()=>bookingDialog(),
  'slot':v=>{const [m,n]=v.split('|');bookingDialog(null,m,Number(n))},
  'edit-book':v=>bookingDialog(find(S.bookings,v)),
+ 'cancel-book':async v=>{const n=clone(S);find(n.bookings,v).status='cancelled';await saveServer(n);dlg.close();render();notify('Запис скасовано.')},
  'use-time':v=>db.querySelector('[name=start]').value=v
 });
 document.addEventListener('change',e=>{

@@ -175,3 +175,4 @@
 #app[data-page=calendar] .btn.fab{display:block;position:fixed;right:14px;bottom:14px;z-index:5;width:58px;height:58px;padding:0;border-radius:50%;font-size:32px;line-height:1;box-shadow:0 4px 14px #0005}
 body:has(.fab) #toast{bottom:84px}
 }
+.role-card{margin:0 0 12px;min-width:0}.role-card .field{margin:8px 0}

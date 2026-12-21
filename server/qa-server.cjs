@@ -66,8 +66,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert.equal((await data(owner)).rev,cur.rev);pass('Desk account gets 403 on every owner-only action');
   const linked=next();linked.staff.push({...linked.staff[0],id:'adm',role:'admin',login:'reception'});await check('/api/data',403,put(desk,cur.rev,linked));
   const twice=JSON.parse(JSON.stringify(linked));twice.staff.push({...twice.staff.at(-1),id:'adm2'});await check('/api/data',422,put(owner,cur.rev,twice));
-  const wrong=next();wrong.staff[0].login='reception';await check('/api/data',422,put(owner,cur.rev,wrong));
-  await check('/api/data',200,put(owner,cur.rev,linked));assert.equal((await data(owner)).data.staff.at(-1).login,'reception');pass('Only the owner links an account to one administrator card');}
+  const wrong=next();wrong.staff[0].login='Not valid';await check('/api/data',422,put(owner,cur.rev,wrong));
+  await check('/api/data',200,put(owner,cur.rev,linked));assert.equal((await data(owner)).data.staff.at(-1).login,'reception');pass('Only the owner links an account, and to one card only');}
  {const cur=await data(owner),n=JSON.parse(JSON.stringify(cur.data));n.clients.push({id:'jr',name:'Журнал Тест',phone:'0509998877'});
   await check('/api/data',200,put(owner,cur.rev,n));
   await check('/api/audit',401);await check('/api/audit',403,{cookie:desk});
@@ -85,6 +85,41 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const after=(await data(owner)).data;assert.deepEqual(hidden(after),hidden(before));assert(after.clients.some(c=>c.id==='keep'));
   const [{audit}]=await check('/api/audit',200,{cookie:owner});assert.deepEqual(audit[0].items,[{type:'clients',text:'Додано клієнта: Збереження Тест'}]);
   pass('Desk account never receives pay or expenses, and saving keeps them intact');}
+ {const pw='master-test-only-246810';
+  await check('/api/team',201,post({name:'maria',password:pw,role:'master'},owner));
+  const [,m]=await check('/api/login',200,post({name:'maria',password:pw}));const mc=getCookie(m);
+  let cur=await data(owner);const linked=JSON.parse(JSON.stringify(cur.data));linked.staff.find(x=>x.id==='ma').login='maria';await check('/api/data',200,put(owner,cur.rev,linked));
+  cur=await data(owner);const own=await data(mc);
+  assert(C.valid(own.data)&&own.data.staff.length===1&&own.data.bookings.length&&own.data.bookings.every(a=>a.staffId==='ma'));
+  assert(!/"(rate|percent|expenses)"|000 000 00/.test(JSON.stringify(own.data)));
+  const [{roles}]=await check('/api/team',200,{cookie:owner});await check('/api/team',403,{cookie:mc});await check('/api/roles',403,{method:'PUT',cookie:mc,data:{roles}});
+  const set=async(...on)=>{const l=JSON.parse(JSON.stringify(roles));l[1].perms=Object.fromEntries(C.permKeys.map(k=>[k,on.includes(k)]));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:l}})};
+  // Each permission: refused without it, accepted with it.
+  const free=C.free(cur.data,'ma',d,60).at(-1);
+  const cases=[
+   [['bookView','bookOwn'],'bookEdit',x=>x.bookings[0].start=free,{date:d}],
+   [['bookView','bookOwn'],'bookCancel',x=>x.bookings.find(a=>a.status!=='cancelled').status='cancelled'],
+   [['bookView','clientView'],'clientEdit',x=>x.clients.push({id:'pc',name:'Права Тест',phone:'0501112233'})],
+   [['teamView'],'teamEdit',x=>x.staff[0].name+=' (зміна)'],
+   [['serviceView'],'serviceEdit',x=>x.services[0].price+=1],
+   [[],'economy',x=>x.expenses=[...(x.expenses||[]),{id:'pe',date:d,category:'Інше',amount:5,note:''}]]];
+  for(const [base,perm,change] of cases){
+   for(const [on,code] of [[base,403],[[...base,perm],200]]){
+    await set(...on);const v=await data(mc),x=JSON.parse(JSON.stringify(v.data));
+    if(perm==='bookEdit'){const a=x.bookings.find(a=>a.status==='booked'||a.status==='confirmed');Object.assign(a,{date:d,start:free})}else change(x);
+    await check('/api/data',code,put(mc,v.rev,x));
+   }
+  }
+  const end=await data(owner);assert(end.data.staff.length===cur.data.staff.length&&end.data.bookings.length===cur.data.bookings.length&&end.data.clients.length===cur.data.clients.length+1);
+  assert.deepEqual(end.data.staff.map(x=>[x.rate,x.percent]),cur.data.staff.map(x=>[x.rate,x.percent]));
+  pass('Every permission is refused when off and allowed when on; hidden data survives');
+  const extra=[...roles,{id:'temp',name:'Тимчасова',perms:{...roles[0].perms}}];
+  await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:extra}});await check('/api/team/role',403,post({name:'maria',role:'temp'},mc));await check('/api/team/role',200,post({name:'maria',role:'temp'},owner));
+  const [refused]=await check('/api/roles',409,{method:'PUT',cookie:owner,data:{roles}});assert.deepEqual(refused.users,['maria']);
+  const broken=JSON.parse(JSON.stringify(roles));broken[0].perms.bookView=false;await check('/api/roles',422,{method:'PUT',cookie:owner,data:{roles:broken}});
+  await check('/api/team/role',200,post({name:'maria',role:'master'},owner));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
+  pass('Owner creates, assigns and deletes roles; an assigned role cannot be deleted');
+  const last=await data(owner),un=JSON.parse(JSON.stringify(last.data));delete un.staff.find(x=>x.id==='ma').login;await check('/api/data',200,put(owner,last.rev,un));}
  const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
  const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
  await check('/api/password',401,post({current:assistantPassword,password:newPassword}));

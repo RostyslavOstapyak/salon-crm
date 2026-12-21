@@ -1,10 +1,10 @@
 'use strict';
 // Навігація, відмальовка та диспетчер подій. Завантажується останнім.
 const moved={schedule:'staff',data:'settings'}; // addresses from before the sections were regrouped
-function page(){const h=location.hash.slice(1),v=moved[h]||h;return (isOwner()?['calendar','clients','staff','services','economy','settings']:['calendar','clients']).includes(v)?v:'calendar'}
+function page(){const h=location.hash.slice(1),v=moved[h]||h;const open=[['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['economy','economy']].filter(([,k])=>can(k)).map(([n])=>n);if(isOwner())open.push('settings');return open.includes(v)?v:open[0]||'none'}
 function render(){
  const p=page();app.dataset.page=p;document.querySelectorAll('[data-nav]').forEach(a=>a.dataset.nav===p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
- app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+({calendar,clients,staff:staffPage,services,economy,settings}[p]());
+ app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+({calendar,clients,staff:staffPage,services,economy,settings,none:()=>head('Немає доступу','Для вашої ролі ще не відкрито жодного розділу. Зверніться до власника.')}[p]());
  fitCalendar();nowLine(true);
  if(p==='settings'&&window.SalonServer)window.SalonServer.mountTeam();
 }

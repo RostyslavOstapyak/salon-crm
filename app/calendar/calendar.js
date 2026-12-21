@@ -39,20 +39,20 @@ function steps(){
 }
 function calendar(){
  const ready=masters().length&&S.services.length,intro=isOwner()&&!(ready&&S.bookings.length)?steps():'';
- if(!masters().length)return head('Календар',intro?'Кілька кроків, і можна приймати записи.':'Записи клієнтів і завантаженість команди на день.')+(intro||panel(empty('Власник ще не додав майстрів.')));
+ if(!masters().length)return head('Календар',intro?'Кілька кроків, і можна приймати записи.':'Записи клієнтів і завантаженість команди на день.')+(intro||panel(empty(ownOnly()&&!window.SalonServer.user.card?'Ваш акаунт ще не пов’язаний із карткою працівника. Зверніться до власника.':'Власник ще не додав майстрів.')));
  if(filter!=='all'&&!find(masters(),filter))filter='all';
  const staff=masters().filter(x=>filter==='all'||x.id===filter);
  const h=C.venue(S,picked), all=S.bookings.filter(a=>a.date===picked&&staff.some(x=>x.id===a.staffId)).sort((a,b)=>a.start-b.start);
  const span=calView==='week'?Array.from({length:7},(_,k)=>C.add(monday(picked),k)):[picked],total=staff.reduce((v,m)=>span.reduce((u,d)=>{const z=C.loadFor(S,m.id,d);return {cap:u.cap+z.cap,used:u.used+z.used}},v),{cap:0,used:0}),count=S.bookings.filter(x=>span.includes(x.date)&&staff.some(m=>m.id===x.staffId)&&C.occupies(x)).length;
- const canBook=staff.length&&S.services.length;
- return head('Календар','Записи клієнтів і завантаженість команди на день.',ready?b('+ Новий запис','new-book','','primary'):'')+conflictBanner()+intro+
+ const canBook=!can('bookEdit')||staff.length&&S.services.length;
+ return head('Календар','Записи клієнтів і завантаженість команди на день.',ready&&can('bookEdit')?b('+ Новий запис','new-book','','primary'):'')+conflictBanner()+intro+
  '<div class="toolbar"><div class="controls">'+b('‹','prev','','icon-btn')+input('picked','date',picked,'aria-label="Дата календаря"')+b('›','next','','icon-btn')+b('Сьогодні','today')+(calView==='day'?'':'<span class="range-label">'+weekLabel()+'</span>')+'</div><div class="controls">'+viewSwitch()+(calView==='team'?'':select('staffFilter',opt('all','Усі майстри',filter)+masters().map(x=>opt(x.id,x.name,filter)).join('')))+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+'</div></div>'+
  (calView==='team'?'':'<div class="columns"><div class="kpi"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><p class="sub">Години салону</p></div><div class="kpi"><strong>'+count+'</strong><p class="sub">'+(calView==='week'?'Записи тижня':'Записи дня')+'</p></div><div class="kpi"><strong>'+(total.cap?Math.round(100*total.used/total.cap)+'%':'—')+'</strong><p class="sub">'+total.used+' із '+total.cap+' доступних хв</p></div></div>'+
  '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div>')+
  (calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
  (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'')+
- (ready?b('+','new-book','','primary fab').replace('<button','<button aria-label="Новий запис"'):'');
+ (ready&&can('bookEdit')?b('+','new-book','','primary fab').replace('<button','<button aria-label="Новий запис"'):'');
 }
 function laneBands(m,d,from,to,pos){
  const h=C.venue(S,d),w=C.staffShift(S,m.id,d);let out='',last=from;

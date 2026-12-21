@@ -28,6 +28,9 @@ function atomic(f,v){const t=tmp(f),n=fs.openSync(t,'wx',0o600);try{fs.writeFile
 function json(f){return JSON.parse(fs.readFileSync(f,'utf8'))}
 let state=fs.existsSync(file)?json(file):{rev:0,data:Core.empty(),users:[],audit:[]};
 if(!Number.isSafeInteger(state.rev)||!Core.valid(state.data)||!Array.isArray(state.users)||!Array.isArray(state.audit))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
+state.roles??=Core.defaultRoles();
+for(const u of state.users)if(u.role==='reception')u.role='admin';
+if(!Core.validRoles(state.roles))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 if(!fs.existsSync(file))atomic(file,JSON.stringify(state));
 let setupCode=!state.users.length?(fs.existsSync(setupFile)?fs.readFileSync(setupFile,'utf8').trim():crypto.randomBytes(18).toString('hex')):'';
 if(setupCode&&!fs.existsSync(setupFile))atomic(setupFile,setupCode+'\n');
@@ -71,7 +74,10 @@ const cookieName=tls?'__Host-salon':'salon';
 function cookie(token,age){return cookieName+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(tls?'; Secure':'')}
 function tokenFor(req){return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)||''}
 function userFor(req){const s=sessions.get(tokenFor(req));return s&&s.until>Date.now()?state.users.find(u=>u.name===s.name&&u.enabled):null}
-function session(req,res,u){const old=tokenFor(req);if(old)sessions.delete(old);const key=crypto.randomBytes(32).toString('hex');sessions.set(key,{name:u.name,until:Date.now()+expiry});res.setHeader('Set-Cookie',cookie(key,expiry/1000));return {name:u.name,role:u.role}}
+function session(req,res,u){const old=tokenFor(req);if(old)sessions.delete(old);const key=crypto.randomBytes(32).toString('hex');sessions.set(key,{name:u.name,until:Date.now()+expiry});res.setHeader('Set-Cookie',cookie(key,expiry/1000));return publicUser(u)}
+const permsOf=who=>who.role==='owner'?Object.fromEntries(Core.permKeys.map(k=>[k,k!=='bookOwn'])):state.roles.find(r=>r.id===who.role)?.perms||{};
+const cardOf=(data,who)=>data.staff.find(m=>m.login===who.name)?.id||'';
+const publicUser=who=>({name:who.name,role:who.role,perms:permsOf(who),card:cardOf(state.data,who)});
 function fail(status,message){const e=Error(message);e.status=status;throw e}
 function respond(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body))}
 const config=new URL(origin);
@@ -92,10 +98,52 @@ async function body(req){
  if(!b||typeof b!=='object'||Array.isArray(b))fail(400,'Некоректні дані.');return b;
 }
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-// Pay rates and expenses never leave the server for non-owners.
+// What a role may not see never leaves the server. The result stays a valid database.
 function visible(data,who){
  if(who.role==='owner')return data;
- const {expenses,...rest}=data;return {...rest,staff:data.staff.map(({rate,percent,...m})=>m)};
+ const p=permsOf(who),mine=cardOf(data,who);
+ const bookings=p.economy||p.bookView&&!p.bookOwn?data.bookings:p.bookView?data.bookings.filter(a=>a.staffId===mine):[];
+ const everyone=p.economy||p.teamView||p.bookView&&!p.bookOwn;
+ const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{if(p.economy)return m;const {rate,percent,...rest}=m;return rest});
+ const ids=new Set(staff.map(m=>m.id)),used=new Set(bookings.map(a=>a.clientId));
+ // Without client access only the names behind visible bookings are sent; phones are masked.
+ const clients=p.clientView?data.clients:data.clients.filter(c=>used.has(c.id)).map((c,i)=>({id:c.id,name:c.name,phone:'000'+String(i).padStart(7,'0')}));
+ const {expenses,...rest}=data;
+ return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{})};
+}
+// A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
+function merge(data,who,sent){
+ const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
+ if(!['hours','shift','demo','version'].every(k=>same(seen[k],sent[k])))deny();
+ const apply=(key,change)=>{
+  const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
+  const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
+  if(got.size!==list.length||!seen[key].every(x=>got.has(x.id)))deny();
+  for(const x of list){const v=view.get(x.id);if(v&&same(v,x))continue;if(!v&&next.has(x.id))deny();next.set(x.id,change(x,v,next.get(x.id)))}
+  return [...next.values()];
+ };
+ const clients=apply('clients',x=>p.clientEdit?x:deny());
+ const bookings=apply('bookings',(x,v)=>{
+  if(p.bookOwn&&(!mine||x.staffId!==mine||v&&v.staffId!==mine))deny();
+  const cancel=x.status==='cancelled'&&v?.status!=='cancelled';
+  if(cancel&&!p.bookCancel)deny();
+  if(!(cancel&&v&&same({...v,status:x.status},x))&&!p.bookEdit)deny();
+  return x;
+ });
+ const staff=apply('staff',(x,v,old)=>{
+  if(!p.teamEdit||x.login!==v?.login||!p.economy&&(x.rate||x.percent))deny();
+  if(p.economy)return x;
+  const {rate,percent,...rest}=x;
+  return {...rest,...(old?.rate===undefined?{}:{rate:old.rate}),...(old?.percent===undefined?{}:{percent:old.percent})};
+ });
+ const services=apply('services',(x,v,old)=>{
+  if(!p.serviceEdit&&!(p.teamEdit&&v&&same({...v,staffIds:x.staffIds},x))||!Array.isArray(x.staffIds))deny();
+  const shown=new Set(seen.staff.map(m=>m.id));
+  return {...x,staffIds:[...x.staffIds,...(old?.staffIds.filter(i=>!shown.has(i))||[])]};
+ });
+ const next={...data,clients,bookings,staff,services};
+ if(!same(seen.expenses,sent.expenses)){if(!p.economy)deny();next.expenses=sent.expenses}
+ return next;
 }
 function checkCalendar(next,prev){
  if(!Core.valid(next))fail(422,'Некоректні дані календаря.');
@@ -118,7 +166,7 @@ async function route(req,res){
   if(!allowedHost.has(String(req.headers.host||'').toLowerCase()))fail(421,'Адреса сервера не збігається.');
   const u=new URL(req.url,origin),p=u.pathname,method=req.method;
   if(method==='GET'&&Object.hasOwn(staticFiles,p)){const [n,t]=staticFiles[p];let v=fs.readFileSync(n);if(p==='/')v=v.toString('utf8').replaceAll('<script defer src="app/','<script type="text/plain" data-src="app/').replace('src="core.js"></script>','src="core.js"></script><script defer src="server-ui.js"></script>');res.writeHead(200,{'Content-Type':t});return res.end(v)}
-  if(method==='GET'&&p==='/api/session'){const who=userFor(req);return respond(res,200,{setup:!state.users.length,user:who?{name:who.name,role:who.role}:null})}
+  if(method==='GET'&&p==='/api/session'){const who=userFor(req);return respond(res,200,{setup:!state.users.length,user:who?publicUser(who):null})}
   if(!p.startsWith('/api/'))fail(404,'Не знайдено.');
   const mut=method==='POST'||method==='PUT';
   if(mut)verifyOrigin(req);
@@ -159,19 +207,14 @@ async function route(req,res){
    for(const [key,v] of sessions)if(v.name===who.name)sessions.delete(key);
    failures.delete(ip);session(req,res,who);return respond(res,200,{ok:true});
   }
-  if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:visible(state.data,who)});
+  if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:visible(state.data,who),user:publicUser(who)});
   if(method==='PUT'&&p==='/api/data'){
    const b=await body(req);
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(b.rev!==state.rev)fail(409,'Інший працівник уже змінив дані. Оновлено базу; перевірте та збережіть ще раз.');
    if(!b.data||typeof b.data!=='object')fail(422,'Некоректні дані календаря.');
    let next=b.data;
-   if(who.role!=='owner'){
-    const seen=visible(state.data,who);
-    if(!['hours','staff','services','demo','expenses','shift'].every(k=>same(seen[k],b.data[k]))||!['clients','bookings'].every(k=>Array.isArray(b.data[k])&&state.data[k].every(x=>b.data[k].some(y=>x.id===y.id))))fail(403,'Редагувати графік, послуги та видаляти дані може лише власник.');
-    // Only clients and bookings are taken from them; the rest, hidden values included, stays as stored.
-    next={...state.data,clients:b.data.clients,bookings:b.data.bookings};
-   }
+   if(who.role!=='owner')next=merge(state.data,who,b.data);
    checkCalendar(next,state.data);
    if(same(state.data,next))return respond(res,200,{rev:state.rev});
    commit({...state,rev:state.rev+1,data:next},who.name,'calendar-update',changes(state.data,next));
@@ -179,18 +222,36 @@ async function route(req,res){
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');
   if(method==='GET'&&p==='/api/audit')return respond(res,200,{audit:[...state.audit].reverse()});
-  if(method==='GET'&&p==='/api/team')return respond(res,200,{users:state.users.map(({name,role,enabled})=>({name,role,enabled}))});
+  if(method==='GET'&&p==='/api/team')return respond(res,200,{users:state.users.map(({name,role,enabled})=>({name,role,enabled})),roles:state.roles});
+  if(method==='PUT'&&p==='/api/roles'){
+   const b=await body(req);if(!userFor(req))fail(401,'Потрібно увійти.');
+   if(!Core.validRoles(b.roles))fail(422,'Перевірте ролі: назви мають бути різні, а редагування неможливе без перегляду.');
+   const roles=b.roles.map(({id,name,perms})=>({id,name:name.trim(),perms}));
+   const busy=state.users.filter(u=>u.enabled&&u.role!=='owner'&&!roles.some(r=>r.id===u.role)).map(u=>u.name);
+   if(busy.length)return respond(res,409,{error:'Роль не можна видалити, поки вона призначена.',users:busy});
+   const items=[...roles.filter(r=>!same(r,state.roles.find(o=>o.id===r.id))).map(r=>({type:'accounts',text:'Збережено права ролі: '+r.name})),...state.roles.filter(o=>!roles.some(r=>r.id===o.id)).map(o=>({type:'accounts',text:'Видалено роль: '+o.name}))];
+   if(items.length)commit({...state,roles},who.name,'roles-updated',items);
+   return respond(res,200,{ok:true});
+  }
+  if(method==='POST'&&p==='/api/team/role'){
+   const b=await body(req),name=username(b.name),x=state.users.find(u=>u.name===name&&u.role!=='owner'&&u.enabled),r=state.roles.find(v=>v.id===b.role);
+   if(!x||!r)fail(404,'Акаунт або роль не знайдено.');
+   commit({...state,users:state.users.map(a=>a.name===name?{...a,role:r.id}:a)},who.name,'team-role-changed',[{type:'accounts',text:'Роль акаунта '+name+': '+r.name}]);
+   return respond(res,200,{ok:true});
+  }
   if(method==='POST'&&p==='/api/team'){
    const b=await body(req),name=username(b.name);
    if(!checkName(name)||!longEnough(b.password))fail(422,'Логін: 3–32 латинські символи; пароль: не менше 12 символів.');
-   const person=await account(name,b.password,'reception');
+   const role=b.role||'admin';
+   if(!state.roles.some(r=>r.id===role))fail(422,'Такої ролі немає.');
+   const person=await account(name,b.password,role);
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(state.users.some(x=>x.name===name))fail(409,'Цей логін уже існує.');
    if(state.users.length>=35)fail(422,'До 35 акаунтів на один салон.');
    commit({...state,users:[...state.users,person]},who.name,'team-account-created',[{type:'accounts',text:'Створено акаунт: '+name}]);return respond(res,201,{ok:true});
   }
   if(method==='POST'&&p==='/api/team/disable'){
-   const b=await body(req), name=username(b.name),x=state.users.find(u=>u.name===name&&u.role==='reception'&&u.enabled);
+   const b=await body(req), name=username(b.name),x=state.users.find(u=>u.name===name&&u.role!=='owner'&&u.enabled);
    if(!x)fail(404,'Активний акаунт не знайдено.');
    commit({...state,users:state.users.map(a=>a.name===name?{...a,enabled:false}:a)},who.name,'team-account-disabled',[{type:'accounts',text:'Відключено акаунт: '+name}]);
    for(const [key,v] of sessions)if(v.name===name)sessions.delete(key);

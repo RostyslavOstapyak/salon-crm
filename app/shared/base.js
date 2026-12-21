@@ -24,4 +24,6 @@ function empty(text){return '<p class="page-note">'+text+'</p>'}
 const masters=()=>S.staff.filter(C.bookable);
 const dayShort=d=>new Intl.DateTimeFormat('uk-UA',{weekday:'short',day:'numeric',month:'short'}).format(C.parseDate(d));
 const isOwner=()=>!window.SalonServer||window.SalonServer.user.role==='owner';
+const can=k=>isOwner()||Boolean(window.SalonServer.user.perms[k]);
+const ownOnly=()=>!isOwner()&&can('bookOwn'), ownCard=id=>!ownOnly()||id===window.SalonServer.user.card;
 const actions={},forms={};
