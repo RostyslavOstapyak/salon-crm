@@ -43,13 +43,14 @@ function changes(prev,next){
   for(const x of old.values())fn('Видалено',x)};
  diff('clients',(v,x)=>add('clients',v+' клієнта: '+x.name));
  diff('bookings',(v,x,o)=>add('bookings',v+' запис: '+x.date+' '+Core.time(x.start)+', '+([...next.staff,...prev.staff].find(m=>m.id===x.staffId)?.name||'?')+(o&&o.status!==x.status?' ('+Core.statuses[x.status]+')':'')));
- diff('staff',(v,x,o)=>{const plain=({week,overrides,...m})=>m;
+ diff('staff',(v,x,o)=>{const plain=({week,weekHistory,overrides,...m})=>m;
   if(!o||!same(plain(o),plain(x)))add('staff',(x.left&&!o?.left?'Звільнено':v)+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
   if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name)});
  diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
  diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
  if(!same(prev.hours,next.hours))add('schedule','Змінено години салону');
  if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну');
+ if(!same([prev.clientTags,prev.clientFields],[next.clientTags,next.clientFields]))add('clients','Змінено теги та поля клієнтів');
  return out;
 }
 function commit(n,by,event,items=[]){
@@ -118,17 +119,18 @@ function visible(data,who){
  const bookings=p.economy||p.bookView&&!p.bookOwn?data.bookings:p.bookView?data.bookings.filter(a=>a.staffId===mine):[];
  const everyone=p.economy||p.teamView||p.serviceEdit||p.bookView&&!p.bookOwn;
  // Contacts are for those who see the team; everyone keeps their own.
- const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram}return v});
+ const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent;delete v.payHistory}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram}return v});
  const ids=new Set(staff.map(m=>m.id)),used=new Set(bookings.map(a=>a.clientId));
  // Without client access only the names behind visible bookings are sent; phones are masked.
  const clients=p.clientView?data.clients:data.clients.map(masked).filter(c=>used.has(c.id));
  const {expenses,...rest}=data;
+ if(!p.clientView){delete rest.clientTags;delete rest.clientFields}
  return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{})};
 }
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
 function merge(data,who,sent){
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
- if(!['hours','shift','demo','version'].every(k=>same(seen[k],sent[k])))deny();
+ if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields'].every(k=>same(seen[k],sent[k])))deny();
  const apply=(key,change,unchanged=()=>false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
@@ -152,9 +154,11 @@ function merge(data,who,sent){
  const staff=apply('staff',(x,v,old)=>{
   // New cards come with an account, and dismissal closes it: both are the owner's.
   if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||!p.economy&&(x.rate||x.percent))deny();
-  if(p.economy)return x;
-  const {rate,percent,...rest}=x;
-  return {...rest,...(old?.rate===undefined?{}:{rate:old.rate}),...(old?.percent===undefined?{}:{percent:old.percent})};
+  // The history of schedules and rates is written here, not taken from the browser.
+  const y=Core.keepSchedule(old,x,'week');
+  if(p.economy)return Core.keepRates(old,y);
+  const {rate,percent,payHistory,...rest}=y;
+  return {...rest,...Object.fromEntries(['rate','percent','payHistory'].filter(k=>old[k]!==undefined).map(k=>[k,old[k]]))};
  });
  const services=apply('services',(x,v,old)=>{
   if(!p.serviceEdit&&!(p.teamEdit&&v&&same({...v,staffIds:x.staffIds},x))||!Array.isArray(x.staffIds))deny();

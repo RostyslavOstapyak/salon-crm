@@ -29,6 +29,11 @@ const records=await evaluate('('+ (async function(){
  const date=picked, originalLength=S.bookings.length;
  ok(Q('h1').textContent==='Календар'&&S.demo&&Q('.calendar-grid').children.length===8,'Actual index loads with 3 staff and calendar');
  ok(C.valid(S)&&S.bookings.every(a=>!C.slotProblem(S,a)),'Demo data consistent with business rules');
+ {click('new-book');const type=v=>{const x=Q('dialog [name=clientSearch]');x.value=v;x.dispatchEvent(new Event('input',{bubbles:true}))},found=()=>Array.from(document.querySelectorAll('#client-found [data-act=pick-client]')).map(x=>x.dataset.id).join();
+ type('олег');ok(found()==='n2,__new','Client is found by name');type('00 00 03');ok(found()==='n3,__new','Client is found by phone');
+ click('pick-client','n3');ok(Q('dialog [name=clientId]').value==='n3'&&Q('dialog [name=clientSearch]').hidden&&Q('#client-found').textContent.includes('Ірина'),'Found client is chosen');
+ click('pick-client','');type('099 123 45 67');click('pick-client','__new');ok(Q('dialog [name=inlinePhone]').value==='099 123 45 67'&&!Q('#new-client-fields').hidden,'Searched number starts the new client');
+ ok(!Array.from(document.querySelectorAll('dialog button')).some(x=>x.textContent==='Назад'),'Dialog has no second close button');click('close')}
  click('new-book');set('clientId','__new');set('inlineName','QA Клієнт');set('inlinePhone','099 000 56 71');set('serviceId','classic');set('staffId','ma');set('start','09:00');submit();
  const visit=S.bookings.find(x=>x.date===date&&x.start===540&&x.staffId==='ma');
  ok(visit&&S.bookings.length===originalLength+1&&!Q('#dialog').open,'Create new client and booking from calendar');
@@ -65,8 +70,17 @@ const records=await evaluate('('+ (async function(){
  ok(Object.hasOwn(S.staff[0].overrides,date)&&Q('#app').textContent.includes('Цей день змінено'),'Date override saved separately from weekly schedule');
  click('clear-special','ma');ok(!Object.hasOwn(S.staff[0].overrides,date),'Removing date override restores weekly schedule');
  {const g2=Q('[data-form=override]');g2.elements.on0.checked=true;g2.elements.from0.value='09:00';g2.elements.to0.value='18:00';g2.elements.pauseFrom0.value='13:00';g2.elements.pauseTo0.value='14:00';g2.requestSubmit();await wait();await wait();}
+ {const before=clone(S),prev=C.monthShift(today().slice(0,7),-1),pay=()=>JSON.stringify(C.econ(S,prev).staff.map(x=>[x.id,x.minutes,x.pay])),was=pay();
+ const w=Q('[data-form=shifts]');for(let i=0;i<7;i++)w.elements['on'+i].checked=false;w.requestSubmit();await wait();await wait();
+ ok(S.staff[0].weekHistory.length===1&&pay()===was,'Changing the weekly schedule keeps last month salaries');
+ await nav('settings');const h=Q('[data-form=hours]');for(let i=0;i<7;i++)h.elements['on'+i].checked=false;h.requestSubmit();await wait();await wait();
+ ok(S.hoursHistory.length===1&&C.valid(S)&&pay()===was,'Changing salon hours keeps last month salaries');save(before);await nav('staff');render();}
  const k=Q('[data-form=staff-services]');k.querySelector('[value=relax]').checked=false;k.requestSubmit();ok(!S.services[2].staffIds.includes('ma'),'Services can be assigned from the staff card');
  const k2=Q('[data-form=staff-services]');k2.querySelector('[value=relax]').checked=true;k2.requestSubmit();
+ {const before=clone(S),prev=C.monthShift(today().slice(0,7),-1),pay=()=>JSON.stringify(C.econ(S,prev).staff.map(x=>[x.id,x.base,x.share,x.pay])),was=pay();
+ click('edit-staff','ma');set('rate','500');set('percent','10');submit();await wait();
+ ok(S.staff[0].rate===500&&pay()===was,'Changing rate and percent keeps last month salaries');
+ await nav('economy');ok(Q('.eco-row[data-id=ma]').textContent.includes('120'),'Last month still shows the old rate');await nav('staff');save(before);render();}
  await nav('clients');const q=Q('[name=search]');q.value='0990005671';q.dispatchEvent(new Event('input',{bubbles:true}));ok(Q('#client-list').textContent.includes('QA Клієнт')&&!Q('#client-list').textContent.includes('Анна'),'Phone search normalizes digits');
  click('client-card',visit.clientId);ok(Q('dialog').textContent.includes('Скасовано'),'Client card shows cancelled visit');
  click('close');click('new-client');set('name','Дубль');set('phone','+38 (099) 000-56-71');submit();ok(Q('dialog .error').textContent.includes('вже є'),'Duplicate customer phone rejected');
@@ -104,6 +118,42 @@ await evaluate("picked=S.bookings.find(C.occupies).date;render()");const booked=
 if(!await evaluate("document.querySelector('#dialog').open&&document.querySelector('#dialog [name=date]').value===S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").date&&document.querySelector('#dialog [name=start]').value===C.time(S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").start)"))throw Error('390px: tap on a booking must open that booking');
 await evaluate("dlg.close()");
 records.push('390px: floating button, slot tap prefill, swipe does not open the form, column snapping');
+for(const [width,height] of [[390,810],[1440,900]])for(const theme of ['light','dark']){
+ await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
+ await evaluate("document.documentElement.dataset.theme='"+theme+"';location.hash='services';for(let i=0;i<20;i++)S.staff.push({...S.staff[0],id:'ux'+i,name:'Майстер '+i});render()");
+ const pinned="(()=>{const b=document.querySelector('#app .btn.pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<20&&r.right<=innerWidth&&r.left>=0&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b&&document.documentElement.scrollWidth<=innerWidth})()";
+ await poll(()=>evaluate("!!document.querySelector('[data-act=new-service]')"));
+ if(!await evaluate(pinned))throw Error(width+'px '+theme+': + Послуга must be pinned to the bottom');
+ await evaluate("document.querySelector('[data-act=new-service]').click()");
+ if(!await evaluate("(()=>{const d=document.querySelector('#dialog'),s=d.querySelector('[name=eligible-search]'),save=d.querySelector('.form-actions .primary'),seen=()=>{const r=save.getBoundingClientRect();return r.bottom<=d.getBoundingClientRect().bottom&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===save},type=v=>{s.value=v;s.dispatchEvent(new Event('input',{bubbles:true}))},shown=()=>[...d.querySelectorAll('.checklist label')].filter(l=>l.offsetParent).length;d.querySelector('[value=ux7]').checked=true;const top=seen();type('майстер 1');const found=shown()===11;type('нема такого');const none=shown()===0&&!d.querySelector('#eligible-none').hidden;const kept=new FormData(save.form).getAll('eligible').includes('ux7');type('');d.scrollTop=d.scrollHeight;return top&&found&&none&&kept&&seen()&&d.scrollWidth<=d.clientWidth})()"))throw Error(width+'px '+theme+': service dialog search or pinned Save');
+ if(width<640&&await evaluate("!!document.querySelector('.theme-toggle').offsetParent||getComputedStyle(document.querySelector('.theme-toggle')).display!=='none'"))throw Error('390px: theme toggle must hide under a dialog');
+ await evaluate("dlg.close();location.hash='staff';render()");
+ await poll(()=>evaluate("!!document.querySelector('[data-act=new-staff]')"));
+ if(!await evaluate(pinned))throw Error(width+'px '+theme+': + Співробітник must be pinned to the bottom');
+ await evaluate("document.querySelector('[data-act=new-staff]').click()");
+ if(await evaluate("getComputedStyle(document.querySelector('#dialog .form-actions')).position==='sticky'"))throw Error('staff dialog buttons must not be pinned');
+ await evaluate("dlg.close();location.hash='clients';render()");
+ await poll(()=>evaluate("!!document.querySelector('[name=search]')"));
+ const toggle="getComputedStyle(document.querySelector('.theme-toggle')).display!=='none'";
+ if(!await evaluate(toggle))throw Error('theme toggle must show on a section screen');
+ if(await evaluate("document.querySelector('[name=search]').focus(),"+toggle)!==(width>640))throw Error(width+'px: theme toggle during client search');
+ await evaluate("document.querySelector('[name=search]').blur();S=JSON.parse(localStorage.getItem(KEY));render()");
+}
+records.push('Pinned Save, + Послуга, + Співробітник; master search; phone theme toggle only on section screens (390px and 1440px, both themes)');
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:810,deviceScaleFactor:1,mobile:true});
+await evaluate("window.confirm=()=>true;location.hash='settings'");await delay(100);
+await evaluate("(()=>{document.querySelector('[data-act=settings-tab][data-id=clients]').click();const f=document.querySelector('[data-form=client-defs]');f.elements['new-tag'].value='VIP';f.elements['new-field'].value='Алергії';f.requestSubmit()})()");
+await poll(()=>evaluate("S.clientTags?.[0]?.name==='VIP'&&S.clientFields[0].name==='Алергії'"));
+await evaluate("location.hash='clients'");await delay(100);
+await evaluate("(()=>{const c=S.clients.find(x=>x.name==='QA Клієнт');actions['edit-client'](c.id);const f=document.querySelector('dialog form');f.querySelector('[name=tag]').checked=true;f.elements['field-'+S.clientFields[0].id].value='горіхи';f.requestSubmit()})()");
+await poll(()=>evaluate("!dlg.open&&document.querySelector('#client-list .tags')?.textContent==='VIP'"));
+await evaluate("(()=>{const s=document.querySelector('[name=tagFilter]');s.value=S.clientTags[0].id;s.dispatchEvent(new Event('input',{bubbles:true}))})()");
+if(!await evaluate("document.querySelectorAll('#client-list button').length===1&&document.querySelector('#client-list').textContent.includes('QA Клієнт')"))throw Error('tag filter');
+for(const width of [390,1440])for(const theme of ['light','dark']){await call('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"';location.hash='clients'");await delay(100);
+ for(const open of ["null","document.querySelector('#client-list button').click()","actions['edit-client'](S.clients.find(x=>x.tags?.length).id)"]){await evaluate(open);if(await evaluate("document.documentElement.scrollWidth>innerWidth||dlg.open&&dlg.scrollWidth>dlg.clientWidth"))throw Error(width+'px '+theme+': client tags overflow')}
+ if(!await evaluate("dlg.textContent.includes('Алергії')"))throw Error('field in dialog');await evaluate("dlg.close();location.hash='settings'");await delay(100);
+ if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': client settings overflow')}
+records.push('Owner sets client tags and fields; list shows and filters by tag (390px and 1440px, both themes)');
 await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
 await evaluate("document.querySelector('[data-nav=settings]').click()");
 await poll(()=>evaluate("document.querySelector('h1').textContent==='Налаштування'"));
@@ -143,6 +193,7 @@ const {root}=await call('DOM.getDocument');
 const {nodeId}=await call('DOM.querySelector',{nodeId:root.nodeId,selector:'#restore'});
 await call('DOM.setFileInputFiles',{nodeId,files:[path.join(dir,backup)]});
 await poll(()=>evaluate("S.clients.some(x=>x.name==='QA Клієнт')&&S.bookings.some(x=>x.status==='cancelled')"));
+if(!await evaluate("S.clientTags[0].name==='VIP'&&S.clients.some(x=>x.tags?.length&&x.fields[S.clientFields[0].id]==='горіхи')"))throw Error('restore loses client tags');
 records.push('File-picker restore recovers clients and booking history');
 
 if(exceptions.length)throw Error(exceptions.join('; '));

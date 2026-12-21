@@ -55,7 +55,31 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const e=Core.econ(s,'2026-11','2026-12-01'),p=e.staff[0];
   assert.equal(p.minutes,25*7*60);assert.equal(p.base,25*7*100);assert.equal(p.revenue,2000);assert.equal(p.share,400);assert.equal(p.pay,p.base+400);assert.equal(e.pending,1);assert.equal(e.profit,2000-p.pay-500);
   assert.equal(Core.econ(s,'2026-11','2026-11-05').staff[0].minutes,4*7*60);
-  pass('Pay = hours x rate + percent of completed services; cancelled and unfinished bookings excluded');}
+  pass('Pay = hours x rate + percent of completed services; cancelled and unfinished bookings excluded');
+  const v=s.staff[0],raised=Core.keepRates(v,{...v,rate:200,percent:50},'2026-11-03'),t={...s,staff:[raised]};assert(Core.valid(t));
+  assert.deepEqual(raised.payHistory,[{to:'2026-11-02',rate:100,percent:20}]);
+  const q=Core.econ(t,'2026-11','2026-11-03').staff[0];assert.equal(q.base,7*100+7*200);assert.equal(q.share,200+500);assert(q.rateMixed&&q.percentMixed);
+  assert.equal(Core.econ(t,'2026-10','2026-12-01').staff[0].base,Core.econ(s,'2026-10','2026-12-01').staff[0].base);
+  assert.deepEqual(Core.keepRates(raised,{...raised,rate:300},'2026-11-03').payHistory,raised.payHistory);
+  assert.equal(Core.keepRates({...v,rate:0,percent:0},v,'2026-11-03').payHistory,undefined);
+  assert(!Core.valid({...t,staff:[{...raised,payHistory:[{to:'2026-11-02',rate:-1,percent:0}]}]}));
+  pass('A new rate applies from the day of the change; earlier days and bookings keep the old one');
+  const off=Array(7).fill(null),m=Core.keepSchedule(v,{...v,week:off},'week','2026-11-03'),u=Core.keepSchedule(s,{...s,hours:off},'hours','2026-11-03');
+  for(const next of [{...s,staff:[m]},u]){assert(Core.valid(next));assert.equal(Core.econ(next,'2026-11','2026-11-05').staff[0].minutes,7*60);assert.equal(Core.econ(next,'2026-10','2026-12-01').staff[0].pay,Core.econ(s,'2026-10','2026-12-01').staff[0].pay)}
+  assert.deepEqual(Core.keepSchedule(m,{...m,week:v.week},'week','2026-11-03').weekHistory,m.weekHistory);
+  assert(!Core.valid({...s,hoursHistory:[{to:'2026-11-02',hours:[]}]}));assert(!Core.valid({...s,staff:[{...m,weekHistory:[{to:'x',week:off}]}]}));
+  pass('A new schedule or salon hours apply from the day of the change; earlier pay stays');}
+ {const cur=await data(owner),copy=v=>JSON.parse(JSON.stringify(v)),t=copy(cur.data);
+  t.clientTags=[{id:'vip',name:'VIP'}];t.clientFields=[{id:'al',name:'Алергії'}];
+  await check('/api/data',403,put(desk,cur.rev,t));await check('/api/data',200,put(owner,cur.rev,t));
+  for(const bad of [d=>d.clients[0].tags=['nope'],d=>d.clients[0].fields={nope:'x'},d=>d.clientTags.push({id:'v2',name:'vip'}),d=>d.clientFields[0].name='']){const v=await data(owner),x=copy(v.data);bad(x);await check('/api/data',422,put(owner,v.rev,x))}
+  let v=await data(desk);const x=copy(v.data);x.clients[0].tags=['vip'];x.clients[0].fields={al:'горіхи'};await check('/api/data',200,put(desk,v.rev,x));
+  v=await data(desk);const y=copy(v.data);y.clientTags=[];y.clients[0].tags=[];await check('/api/data',403,put(desk,v.rev,y));
+  await check('/api/team/role',200,post({name:'reception',role:'cleaner'},owner));
+  const hidden=(await data(desk)).data;assert(!hidden.clientTags&&!hidden.clientFields&&hidden.clients.every(c=>!c.tags&&!c.fields));
+  await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
+  assert.deepEqual((await data(owner)).data.clients[0].tags,['vip']);
+  pass('Only the owner defines client tags and fields; values need client rights and stay hidden without them');}
  const b=fs.readdirSync(path.join(dir,'backups'));assert(b.length>=4);
  assert(b.map(n=>JSON.parse(fs.readFileSync(path.join(dir,'backups',n),'utf8'))).some(v=>v.data.demo&&v.rev===1));
  assert(!fs.readFileSync(path.join(dir,'state.json'),'utf8').includes(ownerPassword));pass('Backups preserve prior valid state; database does not contain raw passwords');
@@ -94,6 +118,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert(!/"(rate|percent|expenses)"|000 000 00/.test(JSON.stringify(own.data)));
   {const month=d.slice(0,7),want=C.econ(cur.data,month).staff.find(x=>x.id==='ma');assert(want.rate);
    for(const q of ['','&id=ol','&card=ol&staffId=ol']){const [r]=await check('/api/pay?month='+month+q,200,{cookie:mc});assert.deepEqual(r,{pay:want})}
+   assert(!/payHistory/.test(JSON.stringify(own.data)));
    const text=JSON.stringify(want);for(const x of cur.data.staff)if(x.id!=='ma')assert((x.name===want.name||!text.includes(x.name))&&!text.includes('"'+x.id+'"'));
    await check('/api/pay?month='+month,401);await check('/api/pay?month=2026-13',422,{cookie:mc});assert.equal((await check('/api/pay?month='+month,200,{cookie:desk}))[0].pay.id,'adm');await check('/api/pay?month='+month,404,{cookie:owner});
    pass('An employee gets their own pay and nobody else’s')}
@@ -125,6 +150,19 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const end=await data(owner);assert(end.data.staff.length===cur.data.staff.length&&end.data.bookings.length===cur.data.bookings.length&&end.data.clients.length===cur.data.clients.length+1);
   assert.deepEqual(end.data.staff.map(x=>[x.rate,x.percent]),cur.data.staff.map(x=>[x.rate,x.percent]));
   pass('Every permission is refused when off and allowed when on; hidden data survives');
+  {await set('teamView','teamEdit','economy');const v=await data(mc),x=JSON.parse(JSON.stringify(v.data)),m=x.staff.find(a=>a.id==='ma'),was={rate:m.rate||0,percent:m.percent||0};
+   m.rate=was.rate+10;m.payHistory=[{to:'2000-01-01',rate:1,percent:1}];await check('/api/data',200,put(mc,v.rev,x));
+   const saved=(await data(owner)).data.staff.find(a=>a.id==='ma');assert.deepEqual(saved.payHistory,[{to:C.add(C.dateKey(),-1),...was}]);
+   await set('teamView','teamEdit');const w=await data(mc),y=JSON.parse(JSON.stringify(w.data));assert(!/"(rate|percent|payHistory)"/.test(JSON.stringify(w.data)));
+   y.staff.find(a=>a.id==='ma').name+=' !';await check('/api/data',200,put(mc,w.rev,y));
+   assert.deepEqual((await data(owner)).data.staff.find(a=>a.id==='ma').payHistory,saved.payHistory);
+   pass('Pay history is written by the server, hidden without economy access and survives saving');
+   const q=await data(mc),z=JSON.parse(JSON.stringify(q.data)),a=z.staff.find(a=>a.id==='ma'),week=a.week;
+   a.week=week.map(()=>null);a.weekHistory=[{to:'2000-01-01',week}];await check('/api/data',200,put(mc,q.rev,z));
+   assert.deepEqual((await data(owner)).data.staff.find(a=>a.id==='ma').weekHistory,[{to:C.add(C.dateKey(),-1),week}]);
+   const r=await data(mc),f=JSON.parse(JSON.stringify(r.data));f.hoursHistory=[{to:'2000-01-01',hours:f.hours}];await check('/api/data',403,put(mc,r.rev,f));
+   const o=await data(owner),b=JSON.parse(JSON.stringify(o.data));b.staff.find(a=>a.id==='ma').week=week;await check('/api/data',200,put(owner,o.rev,b));
+   pass('Schedule history is written by the server for staff and cannot be forged');}
   const extra=[...roles,{id:'temp',name:'Тимчасова',perms:{...roles[0].perms}}];
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:extra}});await check('/api/team/role',403,post({name:'maria',role:'temp'},mc));await check('/api/team/role',200,post({name:'maria',role:'temp'},owner));
   const [refused]=await check('/api/roles',409,{method:'PUT',cookie:owner,data:{roles}});assert.deepEqual(refused.users,['maria']);

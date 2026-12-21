@@ -94,6 +94,13 @@ await evaluate("document.querySelector('[data-theme-toggle]').click()");
 await call('Page.reload',{ignoreCache:true});
 await poll(()=>evaluate("typeof S!=='undefined'&&document.documentElement.dataset.theme==="+JSON.stringify(wanted)));
 console.log('Browser: theme switch persists after reload');
+for(const [width,height] of [[390,844],[1440,900]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
+for(const [hash,act] of [['services','new-service'],['staff','new-staff']]){await evaluate("location.hash='"+hash+"'");await delay(150);
+if(!await evaluate("(()=>{const b=document.querySelector('[data-act="+act+"].pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<20&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b})()"))throw Error(width+'px: '+act+' must be pinned')}
+await evaluate("location.hash='services'");await delay(100);await evaluate("document.querySelector('[data-act=new-service]').click()");
+if(!await evaluate("!!document.querySelector('[name=eligible-search]')&&getComputedStyle(document.querySelector('#dialog .form-actions')).position==='sticky'&&(getComputedStyle(document.querySelector('.theme-toggle')).display==='none')===(innerWidth<=640)"))throw Error(width+'px: service dialog');
+await evaluate("dlg.close()")}
+console.log('Browser: pinned buttons, master search and phone theme toggle');
 await evaluate("document.querySelector('#server-logout').click()");
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Вхід для команди'"));
 console.log('Browser: logout returns to sign-in');
@@ -115,6 +122,10 @@ const clean=async where=>{const found=await evaluate("[...document.querySelector
 for(const h of ['calendar','clients','staff','services','economy','settings']){await evaluate("location.hash='"+h+"'");await delay(60);await clean(h)}
 await evaluate("location.hash='calendar'");await delay(60);
 for(const v of ['week','team','day']){await evaluate("document.querySelector('[data-act=view][data-id="+v+"]').click()");await clean(v)}
+await evaluate("(()=>{window.kept=window.SalonServer.user.perms;window.SalonServer.user.perms={bookView:true,bookEdit:true};S=C.sample();render();bookingDialog();const x=document.querySelector('[name=clientSearch]');x.value='Олег';x.dispatchEvent(new Event('input',{bubbles:true}))})()");
+if(!await evaluate("(()=>{const t=document.querySelector('#client-found').textContent;return t.includes('Олег')&&!t.includes('000')&&!t.includes('Новий')})()"))throw Error('without client permissions: no phones and no new client');
+await evaluate("(()=>{dlg.close();window.SalonServer.user.perms=window.kept})()");
+console.log('Browser: booking search hides phones and client creation without permission');
 await evaluate("(()=>{S=C.empty();render()})()");await clean('empty base');
 await evaluate("bookingDialog()");await clean('booking dialog without masters');
 console.log('Browser: nothing owner-only is rendered for the desk account');
@@ -127,6 +138,6 @@ await evaluate("actions['edit-book']('a0')");
 if(await evaluate("!!document.querySelector('#dialog form,#dialog [data-act=cancel-book],#dialog [data-act=change-book]')"))throw Error('view-only role can change a booking');
 console.log('Browser: view-only master gets no booking controls');
 if(exceptions.length)throw Error(exceptions.join('; '));
-console.log('BROWSER PASS 13');
+console.log('BROWSER PASS 15');
 ws.close();
 })().catch(e=>{console.error(e.stack);process.exitCode=1}).finally(()=>{child.kill()});

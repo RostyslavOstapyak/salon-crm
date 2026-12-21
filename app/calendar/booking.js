@@ -86,7 +86,7 @@ function bookingDialog(old=null,staffId='',start=null){
  const client=old?.clientId||'';
  const x=old?status(old)+' <span class="muted">'+esc(old.serviceName)+' · '+old.duration+' хв · '+fmt(old.price)+'</span>':'';
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
- field('Клієнт',select('clientId',opt('','Виберіть клієнта',client)+(can('clientEdit')?opt('__new','+ Новий клієнт',client):'')+S.clients.slice().sort((a,b)=>a.name.localeCompare(b.name,'uk')).map(c=>opt(c.id,c.name+(can('clientView')?' · '+c.phone:''),client)).join('')),true)+
+ '<div class="field full">Клієнт'+input('clientId','hidden',client)+input('clientSearch','search','','placeholder="'+(can('clientView')?'Ім’я або телефон':'Ім’я клієнта')+'" aria-label="Пошук клієнта" autocomplete="off"')+'<div id="client-found"></div></div>'+
  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',input('inlineName','text','','maxlength="120"'))+field('Телефон',input('inlinePhone','tel','','maxlength="40"'))+'</div>'+
  field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().filter(x=>ownCard(x.id)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
@@ -95,7 +95,19 @@ function bookingDialog(old=null,staffId='',start=null){
  if(!client&&!S.clients.length&&can('clientEdit'))db.querySelector('[name=clientId]').value='__new';
  bookingFields(db.querySelector('form'),old);
 }
+// The chosen client, or the matches for what is typed; phones only for those who may see clients.
+function clientPicker(f){
+ const id=f.elements.clientId.value,s=f.elements.clientSearch,q=s.value.trim().toLowerCase(),p=can('clientView')?C.phone(q):'';
+ const label=c=>esc(c.name)+(can('clientView')?' <span class="muted">'+esc(c.phone)+'</span>':'');
+ const row=(html,v)=>'<button type="button" class="entry row-link" data-act="pick-client" data-id="'+esc(v)+'"><span class="entry-data">'+html+'</span></button>';
+ const out=f.querySelector('#client-found');
+ s.hidden=Boolean(id);
+ if(id)return void(out.innerHTML='<div class="entry"><span class="entry-data">'+(id==='__new'?'Новий клієнт':label(find(S.clients,id)))+'</span>'+b('Змінити','pick-client','','tiny')+'</div>');
+ const found=q?S.clients.filter(c=>c.name.toLowerCase().includes(q)||p&&C.phone(c.phone).includes(p)).sort((a,b)=>a.name.localeCompare(b.name,'uk')).slice(0,6):[];
+ out.innerHTML=found.map(c=>row(label(c),c.id)).join('')+(q&&!found.length?empty('Клієнтів не знайдено.'):'')+(can('clientEdit')?row('+ Новий клієнт','__new'):'');
+}
 function bookingFields(f,old){
+ clientPicker(f);
  const inf=f.querySelector('#new-client-fields'), newClient=f.elements.clientId.value==='__new';
  inf.hidden=!newClient; inf.style.display=newClient?'grid':'none';
  f.elements.inlineName.required=newClient;f.elements.inlinePhone.required=newClient;
@@ -139,8 +151,18 @@ Object.assign(actions,{
   if(window.SalonServer)await saveServer(n);else save(n);
   picked=pending[0].date;moving=pending=null;dlg.close();render();notify('Запис перенесено.');
  },
+ 'pick-client':v=>{
+  const f=db.querySelector('form'),q=f.elements.clientSearch.value.trim();
+  // What was searched for starts the new card.
+  if(v==='__new'&&q)f.elements[/^[\d\s()+-]+$/.test(q)?'inlinePhone':'inlineName'].value=q;
+  f.elements.clientId.value=v;bookingFields(f,find(S.bookings,f.dataset.id));
+  (v==='__new'?f.elements[f.elements.inlineName.value?'inlinePhone':'inlineName']:v?f.elements.serviceId:f.elements.clientSearch).focus();
+ },
  'use-time':v=>db.querySelector('[name=start]').value=v
 });
 document.addEventListener('change',e=>{
  const f=e.target.closest('[data-form=book]');if(f&&['clientId','serviceId','staffId','date'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
 });
+document.addEventListener('input',e=>{if(e.target.name==='clientSearch')clientPicker(e.target.form)});
+// Enter in the search takes the first match instead of submitting the booking.
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.name==='clientSearch'){e.preventDefault();e.target.form.querySelector('#client-found button')?.click()}});

@@ -19,7 +19,7 @@ async function mountPay(){
  try{
   const {pay:x}=await window.SalonServer.pay(payMonth);
   const line=(label,how,sum,cls='')=>'<div class="eco-line '+cls+'"><span>'+label+'</span><span>'+how+'</span><strong>'+fmt(sum)+'</strong></div>';
-  html=!x?empty('За цей місяць нарахувань немає.'):line('За години',hoursText(x.minutes)+(x.rate?' × '+fmt(x.rate)+'/год':', ставки немає'),x.base)+(x.role==='master'?line('За послуги',x.percent?x.percent+'% від '+fmt(x.revenue)+' · завершено: '+x.count:'відсотка немає',x.share):'')+line(payMonth===today().slice(0,7)?'Нараховано':'До виплати','',x.pay,'total');
+  html=!x?empty('За цей місяць нарахувань немає.'):line('За години',hoursText(x.minutes)+(x.rateMixed?', ставка змінювалась':x.rate?' × '+fmt(x.rate)+'/год':', ставки немає'),x.base)+(x.role==='master'?line('За послуги',x.percent||x.percentMixed?(x.percentMixed?'відсоток змінювався, від ':x.percent+'% від ')+fmt(x.revenue)+' · завершено: '+x.count:'відсотка немає',x.share):'')+line(payMonth===today().slice(0,7)?'Нараховано':'До виплати','',x.pay,'total');
  }catch(e){html=empty(esc(e.message))}
  box.innerHTML=html;
 }
