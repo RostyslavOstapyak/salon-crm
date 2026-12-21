@@ -11,7 +11,7 @@ function teamSchedule(){
    if(x.left&&d>x.left)return '<td class="off"><span class="off-label">Звільнено</span></td>';
    const w=C.staffShift(S,x.id,d),exc=Object.hasOwn(x.overrides,d),n=S.bookings.filter(a=>a.staffId===x.id&&a.date===d&&C.occupies(a)).length,bad=clash.filter(a=>a.staffId===x.id&&a.date===d).length;
    if(w)total+=C.shiftMinutes(w);
-   const inner=(w?'<strong>'+C.time(w.from)+'–<wbr>'+C.time(w.to)+'</strong>':'<span class="off-label">Вих<span>ідний</span></span>')+(exc?'<small class="tag">разово</small>':'')+(C.bookable(x)&&n?'<small>'+n+'<span> '+(n===1?'запис':'записів')+'</span></small>':'')+(bad?'<small class="tag bad">конфлікт: '+bad+'</small>':'');
+   const inner=(w?'<strong>'+C.time(w.from)+'–<wbr>'+C.time(w.to)+'</strong>':'<span class="off-label">Вих<span>ідний</span></span>')+(exc?'<small class="tag">разово</small>':'')+(C.bookable(x)&&n?'<small>'+C.plural(n,['запис','записи','записів']).replace(' ','<span> ')+'</span></small>':'')+(bad?'<small class="tag bad">конфлікт: '+bad+'</small>':'');
    const pause=w?.pause?'перерва '+times(w.pause):'';
    return '<td title="'+pause+'" class="'+(w?'on':'off')+(exc?' exc':'')+(bad?' clash':'')+(d===now?' today':'')+'">'+(own?'<button type="button" class="day-cell" data-act="edit-day" data-id="'+esc(x.id+'|'+d)+'" aria-label="'+esc(x.name+', '+dayShort(d)+': змінити зміну'+(pause?', '+pause:''))+'">'+inner+'</button>':inner)+'</td>';
   }).join('');

@@ -95,7 +95,7 @@ function bookingDialog(old=null,staffId='',start=null){
  field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('',anyMaster,m)+masters().filter(x=>ownCard(x.id)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
  field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
- '<div class="full"><div id="slot-hints" class="slots"></div></div>',old?'Зберегти зміни':'Створити запис'));
+ '<label class="field full">Нотатка<textarea name="note" rows="2" maxlength="200">'+esc(old?.note||'')+'</textarea></label>'+'<div class="full"><div id="slot-hints" class="slots"></div></div>',old?'Зберегти зміни':'Створити запис'));
  if(!client&&!S.clients.length&&can('clientEdit'))db.querySelector('[name=clientId]').value='__new';
  bookingFields(db.querySelector('form'),old);
 }
@@ -144,10 +144,10 @@ forms['book']=(fd,next,id)=>{
   if(!srv.staffIds.includes(staffId)&&!(old?.staffId===staffId&&old?.serviceId===serviceId))throw Error('Майстер не виконує цю послугу.');
   if(!old&&!C.active({status:stat}))throw Error('Новий запис має бути запланованим або підтвердженим.');
   const snap=old?.serviceId===serviceId?old:{duration:srv.duration,serviceName:srv.name,price:srv.price};
-  const v={id:id||C.id(),clientId,staffId,serviceId,date,start,status:stat,duration:snap.duration,serviceName:snap.serviceName,price:snap.price};
+  const v={id:id||C.id(),clientId,staffId,serviceId,date,start,status:stat,duration:snap.duration,serviceName:snap.serviceName,price:snap.price},note=String(fd.get('note')||'').trim();if(note)v.note=note;
   const shifted=!old||old.date!==date||old.start!==start||old.staffId!==staffId||old.serviceId!==serviceId;
   if(C.occupies(v)&&(shifted||!C.occupies(old))){const p=C.slotProblem(next,v);if(p)throw Error(p)}
-  if(old)Object.assign(old,v);else next.bookings.push(v);
+  if(old){Object.assign(old,v);if(!note)delete old.note}else next.bookings.push(v);
   picked=date;
  };
 Object.assign(actions,{

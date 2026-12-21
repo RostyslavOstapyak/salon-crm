@@ -9,6 +9,10 @@ const defKinds=[['clientTags','tag','Теги','Новий тег',30],['clientF
 function clientDefs(){
  return panel('<h2>Картка клієнта</h2><p class="sub">Ім’я й телефон є завжди. Теги та власні поля заповнюють у картці клієнта; за тегами можна фільтрувати список.</p><form data-form="client-defs">'+defKinds.map(([key,k,title,add])=>'<fieldset><legend>'+title+'</legend>'+(S[key]||[]).map(d=>'<div class="def-row">'+input(k+'-'+d.id,'text',d.name,'maxlength="40" aria-label="'+title+': назва"')+'<label class="works"><input type="checkbox" name="del-'+k+'-'+esc(d.id)+'"> Видалити</label></div>').join('')+'<div class="def-row">'+input('new-'+k,'text','','maxlength="40" placeholder="'+add+'" aria-label="'+add+'"')+'</div></fieldset>').join('')+saveButton()+'</form>');
 }
+function cardPanel(){
+ const on=C.cardFieldsOf(S);
+ return panel('<h2>Картка запису в календарі</h2><p class="sub">Ім’я клієнта й майстра видно завжди. Телефон і ціну бачать лише ті, хто має до них доступ.</p><form data-form="card-fields"><div class="checklist">'+Object.entries(C.cardKeys).map(([k,t])=>'<label><input type="checkbox" name="cf" value="'+k+'" '+(on.includes(k)?'checked':'')+'> '+t+'</label>').join('')+'</div>'+saveButton()+'</form>');
+}
 function settings(){
  const server=window.SalonServer;
  const hours=panel('<h2>Години салону</h2><p class="sub">Обмежують запис, навіть якщо зміна майстра довша. На зарплати зміна впливає з сьогодні.</p><form data-form="hours">'+hoursTable()+saveButton()+'</form>');
@@ -16,10 +20,11 @@ function settings(){
  const shiftPanel=panel('<h2>Стандартна робоча зміна</h2><p class="sub">Графік нових співробітників і норма в «Економіці»: '+hoursText(perWeek)+' на тиждень.</p><form data-form="shift"><fieldset><legend>Робочі дні</legend><div class="checklist">'+C.DAYS.map((d,i)=>'<label><input type="checkbox" name="day" value="'+i+'" '+(sh.days[i]?'checked':'')+'> '+d+'</label>').join('')+'</div></fieldset><div class="form-grid">'+field('Початок',input('from','time',C.time(sh.from),'required'))+field('Кінець',input('to','time',C.time(sh.to),'required'))+field('Перерва з',input('pauseFrom','time',sh.pause?C.time(sh.pause.from):''))+field('Перерва до',input('pauseTo','time',sh.pause?C.time(sh.pause.to):''))+'</div>'+saveButton()+'</form>');
  const backup=panel('<h2>Резервна копія</h2><p class="sub">'+(server?'Сервер автоматично зберігає попередні версії. ':'Зміни зберігаються в цьому браузері, без сервера. ')+'Експорт дає змогу перенести або відновити дані. Файл може містити телефони клієнтів.</p><div class="actions">'+b('Експорт JSON','export','','primary')+'<label class="btn" for="restore">Відновити JSON</label><input id="restore" type="file" accept=".json,application/json" hidden></div>');
  const danger=panel('<h2>'+(S.demo?'Почати з чистої бази':'Очистити робочу базу')+'</h2><p class="sub">Це видалить графіки, клієнтів, візити й послуги. За потреби спочатку зробіть експорт.</p>'+b('Очистити базу','reset','','danger'),'danger-zone');
- const tabs=[['salon','Салон',hours+shiftPanel],['clients','Клієнти',clientDefs()],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),['data','Дані',backup+danger]];
+ const tabs=[['salon','Салон',hours+shiftPanel+cardPanel()],['clients','Клієнти',clientDefs()],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),['data','Дані',backup+danger]];
  return head('Налаштування','Салон, '+(server?'команда й доступ, ':'')+'дані.')+'<div class="settings-tabs" role="group" aria-label="Підрозділи налаштувань">'+tabs.map(([id,title])=>'<button type="button" class="btn" data-act="settings-tab" data-id="'+id+'" aria-pressed="'+(id===settingsTab)+'">'+title+'</button>').join('')+'</div>'+tabs.map(([id,,body])=>'<div class="settings-pane" data-pane="'+id+'"'+(id===settingsTab?'':' hidden')+'>'+body+'</div>').join('');
 }
 forms['hours']=(fd,next,id)=>{const was={...next};next.hours=C.DAYS.map((_,i)=>getRange(fd,i,false));Object.assign(next,C.keepSchedule(was,next,'hours',today()))};
+forms['card-fields']=(fd,next)=>{next.cardFields=Object.keys(C.cardKeys).filter(k=>fd.getAll('cf').includes(k))};
 forms['shift']=(fd,next,id)=>{const days=C.DAYS.map((_,i)=>fd.getAll('day').includes(String(i))),from=C.min(fd.get('from')),to=C.min(fd.get('to')),pf=fd.get('pauseFrom'),pt=fd.get('pauseTo'),pause=pf||pt?{from:C.min(pf),to:C.min(pt)}:null;if(!days.some(Boolean)||!C.shiftOK(C.row(from,to,pause)))throw Error('Вкажіть робочі дні, початок раніше кінця й перерву всередині зміни.');next.shift={days,from,to,pause}};
 forms['client-defs']=(fd,next)=>{
  let removed=false;

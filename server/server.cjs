@@ -52,6 +52,7 @@ function changes(prev,next){
  if(!same(prev.hours,next.hours))add('schedule','Змінено години салону');
  if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну');
  if(!same([prev.clientTags,prev.clientFields],[next.clientTags,next.clientFields]))add('clients','Змінено теги та поля клієнтів');
+ if(!same(prev.cardFields,next.cardFields))add('bookings','Змінено вміст картки запису в календарі');
  return out;
 }
 function commit(n,by,event,items=[]){
@@ -131,7 +132,7 @@ function visible(data,who){
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
 function merge(data,who,sent){
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
- if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields'].every(k=>same(seen[k],sent[k])))deny();
+ if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields'].every(k=>same(seen[k],sent[k])))deny();
  const apply=(key,change,unchanged=()=>false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));

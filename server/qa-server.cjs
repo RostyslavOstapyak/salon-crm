@@ -81,6 +81,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
   assert.deepEqual((await data(owner)).data.clients[0].tags,['vip']);
   pass('Only the owner defines client tags and fields; values need client rights and stay hidden without them');}
+ {const cur=await data(owner),t=JSON.parse(JSON.stringify(cur.data));t.cardFields=['phone','note'];
+  await check('/api/data',403,put(desk,cur.rev,t));await check('/api/data',200,put(owner,cur.rev,t));
+  for(const bad of [['nope'],['phone','phone'],'phone']){const v=await data(owner),x=JSON.parse(JSON.stringify(v.data));x.cardFields=bad;await check('/api/data',422,put(owner,v.rev,x))}
+  assert.deepEqual((await data(desk)).data.cardFields,['phone','note']);
+  pass('Only the owner chooses what the booking card shows; the choice is validated and reaches every role');}
  const b=fs.readdirSync(path.join(dir,'backups'));assert(b.length>=4);
  assert(b.map(n=>JSON.parse(fs.readFileSync(path.join(dir,'backups',n),'utf8'))).some(v=>v.data.demo&&v.rev===1));
  assert(!fs.readFileSync(path.join(dir,'state.json'),'utf8').includes(ownerPassword));pass('Backups preserve prior valid state; database does not contain raw passwords');

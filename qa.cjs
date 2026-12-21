@@ -29,6 +29,7 @@ const records=await evaluate('('+ (async function(){
  const date=picked, originalLength=S.bookings.length;
  ok(Q('h1').textContent==='Календар'&&S.demo&&Q('.calendar-grid').children.length===8,'Actual index loads with 3 staff and calendar');
  ok(C.valid(S)&&S.bookings.every(a=>!C.slotProblem(S,a)),'Demo data consistent with business rules');
+ ok([1,2,5,11,12,21,22,25,111].map(n=>C.plural(n,['запис','записи','записів'])).join()==='1 запис,2 записи,5 записів,11 записів,12 записів,21 запис,22 записи,25 записів,111 записів'&&!document.querySelector('nav [data-nav] span:not(:has(svg))'),'Ukrainian plural forms and one SVG icon set');
  {click('new-book');const type=v=>{const x=Q('dialog [name=clientSearch]');x.value=v;x.dispatchEvent(new Event('input',{bubbles:true}))},found=()=>Array.from(document.querySelectorAll('#client-found [data-act=pick-client]')).map(x=>x.dataset.id).join();
  type('олег');ok(found()==='n2,__new','Client is found by name');type('00 00 03');ok(found()==='n3,__new','Client is found by phone');
  click('pick-client','n3');ok(Q('dialog [name=clientId]').value==='n3'&&Q('dialog [name=clientSearch]').hidden&&Q('#client-found').textContent.includes('Ірина'),'Found client is chosen');
@@ -89,7 +90,7 @@ const records=await evaluate('('+ (async function(){
  ok(S.staff[0].rate===500&&pay()===was,'Changing rate and percent keeps last month salaries');
  await nav('economy');ok(Q('.eco-row[data-id=ma]').textContent.includes('120'),'Last month still shows the old rate');await nav('staff');save(before);render();}
  await nav('clients');const q=Q('[name=search]');q.value='0990005671';q.dispatchEvent(new Event('input',{bubbles:true}));ok(Q('#client-list').textContent.includes('QA Клієнт')&&!Q('#client-list').textContent.includes('Анна'),'Phone search normalizes digits');
- click('client-card',visit.clientId);ok(Q('dialog').textContent.includes('Скасовано'),'Client card shows cancelled visit');
+ click('client-card',visit.clientId);ok(Q('dialog').textContent.includes('Скасовано'),'Client card shows cancelled visit');ok(Q('dialog').textContent.includes('Наступний візит')&&Q('dialog').textContent.includes('Останній візит')&&Q('dialog [data-act=client-book]'),'Client card has visits summary and book button');click('client-book',visit.clientId);ok(Q('dialog [name=clientId]').value===visit.clientId,'Book button preselects client');
  click('close');click('new-client');set('name','Дубль');set('phone','+38 (099) 000-56-71');submit();ok(Q('dialog .error').textContent.includes('вже є'),'Duplicate customer phone rejected');
  click('close');await nav('services');
  {const s=Q('[name=service-search]');s.value='немає такої';s.dispatchEvent(new Event('input',{bubbles:true}));ok(!Q('#service-list tbody')&&Q('#service-list').textContent.includes('не знайдено'),'Service search filters the list');s.value='';s.dispatchEvent(new Event('input',{bubbles:true}));}
@@ -161,6 +162,16 @@ for(const width of [390,1440])for(const theme of ['light','dark']){await call('E
  if(!await evaluate("dlg.textContent.includes('Алергії')"))throw Error('field in dialog');await evaluate("dlg.close();location.hash='settings'");await delay(100);
  if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': client settings overflow')}
 records.push('Owner sets client tags and fields; list shows and filters by tag (390px and 1440px, both themes)');
+await evaluate("location.hash='settings'");await delay(100);
+await evaluate("(()=>{const f=document.querySelector('[data-form=card-fields]');for(const x of f.querySelectorAll('[name=cf]'))x.checked=true;f.requestSubmit()})()");
+await poll(()=>evaluate("S.cardFields?.length===5"));
+await evaluate("(()=>{const n=clone(S),a=n.bookings.find(x=>C.occupies(x));a.note='Без олії';save(n);calView='day';picked=a.date;location.hash='calendar';render()})()");await delay(100);
+if(!await evaluate("(()=>{const a=S.bookings.find(x=>x.note),c=find(S.clients,a.clientId),t=document.querySelector('.appt[data-id=\"'+a.id+'\"]')?.textContent||'';return t.includes(c.phone)&&t.includes('Без олії')&&t.includes(fmt(a.price))})()"))throw Error('card fields missing on the booking card');
+await call('Emulation.setDeviceMetricsOverride',{width:1366,height:800,deviceScaleFactor:1,mobile:false});
+for(const theme of ['light','dark']){await evaluate("document.documentElement.dataset.theme='"+theme+"';calView='week';render()");await delay(100);
+ if(!await evaluate("(()=>{const g=document.querySelector('.calendar-scroll');return g.scrollWidth<=g.clientWidth+1&&document.querySelectorAll('.day-head').length===7&&(r=>r.getPropertyValue('--band-a').trim()!==r.getPropertyValue('--surface').trim())(getComputedStyle(document.documentElement))})()"))throw Error(theme+': week does not fit 1366px');}
+await evaluate("calView='day';document.documentElement.dataset.theme='light';render()");
+records.push('Owner chooses booking card fields (phone, price, note shown on the card); week fits 1366px in both themes');
 await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
 await evaluate("document.querySelector('[data-nav=settings]').click()");
 await poll(()=>evaluate("document.querySelector('h1').textContent==='Налаштування'"));
@@ -203,7 +214,7 @@ const {root}=await call('DOM.getDocument');
 const {nodeId}=await call('DOM.querySelector',{nodeId:root.nodeId,selector:'#restore'});
 await call('DOM.setFileInputFiles',{nodeId,files:[path.join(dir,backup)]});
 await poll(()=>evaluate("S.clients.some(x=>x.name==='QA Клієнт')&&S.bookings.some(x=>x.status==='cancelled')"));
-if(!await evaluate("S.clientTags[0].name==='VIP'&&S.clients.some(x=>x.tags?.length&&x.fields[S.clientFields[0].id]==='горіхи')"))throw Error('restore loses client tags');
+if(!await evaluate("S.cardFields?.length===5&&S.bookings.some(x=>x.note)&&S.clientTags[0].name==='VIP'&&S.clients.some(x=>x.tags?.length&&x.fields[S.clientFields[0].id]==='горіхи')"))throw Error('restore loses client tags');
 records.push('File-picker restore recovers clients and booking history');
 
 if(exceptions.length)throw Error(exceptions.join('; '));
