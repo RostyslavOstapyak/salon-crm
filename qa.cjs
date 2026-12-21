@@ -38,9 +38,9 @@ const records=await evaluate('('+ (async function(){
  set('start','12:30');submit();ok(Q('dialog .error').textContent.includes('перервою'),'Break intersection rejected');
  set('start','18:30');submit();ok(Q('dialog .error').textContent.includes('салону'),'Closing-hour intersection rejected');
  set('start','17:30');submit();ok(Q('dialog .error').textContent.includes('зміну'),'Shift end intersection rejected');
- click('close');click('edit-book',visit.id);set('start','09:00');submit();ok(!Q('#dialog').open,'Editing does not conflict with same booking');
- click('edit-book',visit.id);set('start','15:00');submit();ok(S.bookings.find(x=>x.id===visit.id).start===900,'Reschedule updates existing booking');
- click('edit-book',visit.id);set('status','cancelled');submit();ok(!C.slotProblem(S,{date,staffId:'ma',start:900,duration:60})&&Q('.badge.cancelled'),'Cancelled visit frees slot and remains in history');
+ click('close');click('edit-book',visit.id);ok(!Q('#dialog form')&&Q('#dialog').textContent.includes('QA Клієнт')&&Q('#dialog [data-act=cancel-book]'),'Click on a booking opens a read-only view');click('change-book',visit.id);set('start','09:00');submit();ok(!Q('#dialog').open,'Editing does not conflict with same booking');
+ click('edit-book',visit.id);click('change-book',visit.id);set('start','15:00');submit();ok(S.bookings.find(x=>x.id===visit.id).start===900,'Reschedule updates existing booking');
+ click('edit-book',visit.id);click('change-book',visit.id);set('status','cancelled');submit();ok(!C.slotProblem(S,{date,staffId:'ma',start:900,duration:60})&&Q('.badge.cancelled'),'Cancelled visit frees slot and remains in history');
  await nav('staff');const f=Q('[data-form=override]');f.elements.on0.checked=false;f.requestSubmit();await wait();await wait();await wait();
  ok(C.staffShift(S,'ma',date)===null&&C.impacted(S).length>0&&!!Q('.conflicts .conflict')&&Q('.conflicts').textContent.includes('Відкрити запис'),'Schedule edit is saved and reported as a conflict, nothing is moved automatically');
  {const f2=Q('[data-form=override]');f2.elements.on0.checked=true;f2.requestSubmit();await wait();await wait();await wait();}
@@ -54,7 +54,9 @@ const records=await evaluate('('+ (async function(){
  await nav('clients');const q=Q('[name=search]');q.value='0990005671';q.dispatchEvent(new Event('input',{bubbles:true}));ok(Q('#client-list').textContent.includes('QA Клієнт')&&!Q('#client-list').textContent.includes('Анна'),'Phone search normalizes digits');
  click('client-card',visit.clientId);ok(Q('dialog').textContent.includes('Скасовано'),'Client card shows cancelled visit');
  click('close');click('new-client');set('name','Дубль');set('phone','+38 (099) 000-56-71');submit();ok(Q('dialog .error').textContent.includes('вже є'),'Duplicate customer phone rejected');
- click('close');await nav('services');click('edit-service','classic');set('duration','75');submit();ok(S.services[0].duration===75&&S.bookings.find(x=>x.id===visit.id).duration===60,'Catalogue duration changes do not alter existing booking');
+ click('close');await nav('services');
+ {const s=Q('[name=service-search]');s.value='немає такої';s.dispatchEvent(new Event('input',{bubbles:true}));ok(!Q('#service-list tbody')&&Q('#service-list').textContent.includes('не знайдено'),'Service search filters the list');s.value='';s.dispatchEvent(new Event('input',{bubbles:true}));}
+ Q('[data-id=classic] .row-name').click();ok(Q('dialog [name=duration]'),'Service name button opens editing from the keyboard');click('close');click('edit-service','classic');set('duration','75');submit();ok(S.services[0].duration===75&&S.bookings.find(x=>x.id===visit.id).duration===60,'Catalogue duration changes do not alter existing booking');
  const z=C.loadFor(S,'ma',date);ok(z.cap===480&&z.used===105&&z.percent===22,'Utilization excludes break/cancelled minutes and rounds correctly');
  const stored=JSON.parse(localStorage.getItem(KEY));ok(stored.bookings.find(x=>x.id===visit.id)?.status==='cancelled'&&C.valid(stored),'Saved state is valid after all operations');
  return out;
@@ -82,7 +84,7 @@ const from=await center('.cell');
 await call('Input.synthesizeScrollGesture',{x:Math.round(from.x),y:Math.round(from.y),yDistance:-150,gestureSourceType:'touch'});
 if(await evaluate("document.querySelector('#dialog').open"))throw Error('390px: swipe must not open the booking form');
 if(!await evaluate("getComputedStyle(document.querySelector('.calendar-scroll')).scrollSnapType==='x mandatory'"))throw Error('calendar columns must snap');
-await evaluate("picked=S.bookings.find(C.occupies).date;render()");const booked=await evaluate("document.querySelector('.appt').dataset.id");await tap(await center('.appt'));
+await evaluate("picked=S.bookings.find(C.occupies).date;render()");const booked=await evaluate("document.querySelector('.appt').dataset.id");await tap(await center('.appt'));if(!await evaluate("document.querySelector('#dialog').open&&!document.querySelector('#dialog form')&&document.documentElement.scrollWidth<=innerWidth"))throw Error('390px: tap on a booking must open its view');await evaluate("document.querySelector('#dialog [data-act=change-book]').click()");
 if(!await evaluate("document.querySelector('#dialog').open&&document.querySelector('#dialog [name=date]').value===S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").date&&document.querySelector('#dialog [name=start]').value===C.time(S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").start)"))throw Error('390px: tap on a booking must open that booking');
 await evaluate("dlg.close()");
 records.push('390px: floating button, slot tap prefill, swipe does not open the form, column snapping');

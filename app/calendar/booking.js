@@ -1,11 +1,12 @@
 'use strict';
 // Запис клієнта: діалог і збереження.
 function bookingView(a){
- openDialog('Запис','<p><strong>'+esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration)+'</strong></p><p>'+esc(nameOf(S.clients,a.clientId))+' · '+esc(a.serviceName)+' · '+esc(nameOf(S.staff,a.staffId))+'</p><p>'+status(a)+'</p>'+(can('bookCancel')&&ownCard(a.staffId)&&C.active(a)?'<div class="form-actions">'+b('Скасувати запис','cancel-book',a.id,'danger')+'</div>':''));
+ const c=find(S.clients,a.clientId),row=(k,v)=>'<p><span class="muted">'+k+':</span> '+v+'</p>',mine=ownCard(a.staffId);
+ const tools=(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
+ openDialog('Запис',row('Клієнт',esc(c?.name||'—'))+row('Телефон',esc(can('clientView')&&c?.phone||'—'))+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(tools?'<div class="form-actions">'+tools+'</div>':''));
 }
 function bookingDialog(old=null,staffId='',start=null){
- if(old&&(!can('bookEdit')||!ownCard(old.staffId)))return bookingView(old);
- if(!can('bookEdit'))return;
+ if(!can('bookEdit')||old&&!ownCard(old.staffId))return;
  if(!masters().length||!S.services.length)return openDialog('Потрібні майстер і послуга',!isOwner()?'<p class="sub">Власник ще не додав майстрів або послуги.</p>':'<p class="sub">Додайте майстра й послугу у відповідних розділах.</p><div class="actions"><a class="btn" href="#staff" data-act="close">Майстри</a><a class="btn" href="#services" data-act="close">Послуги</a></div>');
  const choice=old?.serviceId||S.services.find(x=>x.staffIds.includes(staffId))?.id||S.services[0].id;
  const m=old?.staffId||staffId||find(S.services,choice).staffIds[0]||'';
@@ -54,7 +55,8 @@ forms['book']=(fd,next,id)=>{
 Object.assign(actions,{
  'new-book':()=>bookingDialog(),
  'slot':v=>{const [m,n]=v.split('|');bookingDialog(null,m,Number(n))},
- 'edit-book':v=>bookingDialog(find(S.bookings,v)),
+ 'edit-book':v=>bookingView(find(S.bookings,v)),
+ 'change-book':v=>bookingDialog(find(S.bookings,v)),
  'cancel-book':async v=>{const n=clone(S);find(n.bookings,v).status='cancelled';await saveServer(n);dlg.close();render();notify('Запис скасовано.')},
  'use-time':v=>db.querySelector('[name=start]').value=v
 });
