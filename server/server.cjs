@@ -48,6 +48,7 @@ function changes(prev,next){
   if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name)});
  diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
  diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
+ if(!same(prev.payouts,next.payouts))add('expenses','Змінено позначки «Віддано» за зарплату');
  if(!same(prev.hours,next.hours))add('schedule','Змінено години салону');
  if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну');
  if(!same([prev.clientTags,prev.clientFields],[next.clientTags,next.clientFields]))add('clients','Змінено теги та поля клієнтів');
@@ -123,9 +124,9 @@ function visible(data,who){
  const ids=new Set(staff.map(m=>m.id)),used=new Set(bookings.map(a=>a.clientId));
  // Without client access only the names behind visible bookings are sent; phones are masked.
  const clients=p.clientView?data.clients:data.clients.map(masked).filter(c=>used.has(c.id));
- const {expenses,...rest}=data;
+ const {expenses,payouts,...rest}=data;
  if(!p.clientView){delete rest.clientTags;delete rest.clientFields}
- return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{})};
+ return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{}),...(p.economy&&payouts?{payouts}:{})};
 }
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
 function merge(data,who,sent){
@@ -153,7 +154,7 @@ function merge(data,who,sent){
  });
  const staff=apply('staff',(x,v,old)=>{
   // New cards come with an account, and dismissal closes it: both are the owner's.
-  if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||!p.economy&&(x.rate||x.percent))deny();
+  if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||x.priority!==v.priority||!p.economy&&(x.rate||x.percent))deny();
   // The history of schedules and rates is written here, not taken from the browser.
   const y=Core.keepSchedule(old,x,'week');
   if(p.economy)return Core.keepRates(old,y);
@@ -167,6 +168,7 @@ function merge(data,who,sent){
  });
  const next={...data,clients,bookings,staff,services};
  if(!same(seen.expenses,sent.expenses)){if(!p.economy)deny();next.expenses=sent.expenses}
+ if(!same(seen.payouts,sent.payouts)){if(!p.economy)deny();next.payouts=sent.payouts}
  return next;
 }
 function checkCalendar(next,prev){

@@ -46,16 +46,27 @@ function calendar(){
  if(filter!=='all'&&!find(team,filter))filter='all';
  const staff=team.filter(x=>filter==='all'||x.id===filter);
  const h=C.venue(S,picked), all=S.bookings.filter(a=>a.date===picked&&staff.some(x=>x.id===a.staffId)).sort((a,b)=>a.start-b.start);
- const total=staff.reduce((v,m)=>span.reduce((u,d)=>{const z=C.loadFor(S,m.id,d);return {cap:u.cap+z.cap,used:u.used+z.used}},v),{cap:0,used:0}),count=S.bookings.filter(x=>span.includes(x.date)&&staff.some(m=>m.id===x.staffId)&&C.occupies(x)).length;
+ const count=S.bookings.filter(x=>span.includes(x.date)&&staff.some(m=>m.id===x.staffId)&&C.occupies(x)).length;
  const canBook=!can('bookEdit')||S.services.length;
  return head('Календар','Записи клієнтів і завантаженість команди на день.',ready&&can('bookEdit')?b('+ Новий запис','new-book','',intro?'':'primary'):'')+moveBar()+conflictBanner()+intro+
  '<div class="toolbar"><div class="controls">'+b('‹','prev','','icon-btn')+input('picked','date',picked,'aria-label="Дата календаря"')+b('›','next','','icon-btn')+b('Сьогодні','today')+(calView==='day'?'':'<span class="range-label">'+weekLabel()+'</span>')+'</div><div class="controls">'+viewSwitch()+(calView==='team'?'':select('staffFilter',opt('all','Усі майстри',filter)+team.map(x=>opt(x.id,x.name,filter)).join('')))+'</div></div>'+
- (calView==='team'?'':'<div class="cal-info"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><span>Записів: <strong>'+count+'</strong></span><span title="'+total.used+' із '+total.cap+' доступних хв">Зайнято: <strong>'+(total.cap?Math.round(100*total.used/total.cap)+'%':'—')+'</strong></span>'+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+
+ (calView==='team'?'':'<div class="cal-info"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><span>Записів: <strong>'+count+'</strong></span>'+callChip()+nextChip()+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+
  '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div></div>')+
  (calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
  (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'')+
  (ready&&can('bookEdit')?b('+','new-book','','primary fab').replace('<button','<button aria-label="Новий запис"'):'');
+}
+// Записи зі статусом «Заплановано» від сьогодні: клієнт ще не підтвердив візит.
+const toCall=()=>S.bookings.filter(a=>a.status==='booked'&&a.date>=today()).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start);
+const callChip=()=>{const n=toCall().length;return n?'<button type="button" class="chip-btn" data-act="call-list">Треба подзвонити: <strong>'+n+'</strong></button>':''};
+function nextChip(){
+ const t=today(),m=nowMinutes(),a=S.bookings.filter(x=>C.occupies(x)&&(x.date>t||x.date===t&&x.start>=m)).sort((x,y)=>x.date.localeCompare(y.date)||x.start-y.start)[0];
+ return a?'<button type="button" class="chip-btn" data-act="edit-book" data-id="'+esc(a.id)+'">Наступний: <strong>'+(a.date===t?'':dateLabel(a.date)+' ')+C.time(a.start)+'</strong> · '+esc(nameOf(S.clients,a.clientId))+'</button>':'';
+}
+function callList(){
+ const list=toCall(),edit=can('bookEdit');
+ openDialog('Треба подзвонити','<div class="call-list">'+(list.map(a=>{const c=find(S.clients,a.clientId);return '<div class="entry"><div class="entry-data"><strong>'+esc(c?.name||'—')+'</strong>'+(can('clientView')&&c?.phone?' <a href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">'+esc(c.phone)+'</a>':'')+'<p class="sub">'+esc(a.serviceName)+' · '+esc(nameOf(S.staff,a.staffId))+'<br>'+esc(dateLabel(a.date))+' · '+C.time(a.start)+'</p></div>'+(edit&&ownCard(a.staffId)?b('Підтверджено','confirm-book',a.id,'tiny primary'):'')+'</div>'}).join('')||empty('Усі візити підтверджено.'))+'</div>');
 }
 function laneBands(m,d,from,to,pos){
  const h=C.venue(S,d),w=C.staffShift(S,m.id,d);let out='',last=from;
@@ -70,6 +81,8 @@ function viewSwitch(){return '<div class="seg" role="group" aria-label="Вигл
 Object.assign(actions,{
  'prev':()=>{picked=C.add(picked,-step());render()},
  'next':()=>{picked=C.add(picked,step());render()},
+ 'call-list':callList,
+ 'confirm-book':async v=>{const n=clone(S);find(n.bookings,v).status='confirmed';if(window.SalonServer)await saveServer(n);else save(n);render();callList()},
  'view':v=>{calView=v;render()},
  'open-day':v=>{picked=v;calView='day';render()},
  'today':()=>{picked=today();render()},

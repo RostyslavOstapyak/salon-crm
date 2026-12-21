@@ -26,8 +26,8 @@ function grid(staff,h,all){
  let labels='';for(let n=from;n<to;n+=60)labels+='<time style="'+pos(n)+'">'+C.time(n)+'</time>';
  let heads='',tracks='';
  for(const m of staff){
-  const seg=C.segments(S,m.id,picked),z=C.loadFor(S,m.id,picked);
-  heads+='<div class="cal-head staff-head" data-col="'+esc(m.id)+'"'+(z.percent===null?'':' title="'+z.used+' із '+z.cap+' хв"')+'><span class="dot" style="background:'+m.color+'"></span> '+esc(m.name)+'<span class="sub">'+(z.percent===null?'Не працює':'Зайнято '+z.percent+'%')+'</span>'+(z.percent===null?'':'<span class="load"><i style="width:'+Math.min(100,z.percent)+'%;background:'+m.color+'"></i></span>')+'</div>';
+  const seg=C.segments(S,m.id,picked),off=!seg.length;
+  heads+='<div class="cal-head staff-head" data-col="'+esc(m.id)+'"><span class="dot" style="background:'+m.color+'"></span> '+esc(m.name)+(off?'<span class="sub">Не працює</span>':'')+'</div>';
   let cells='';
   const bands=laneBands(m,picked,from,to,pos);
   if(can('bookEdit')&&ownCard(m.id)&&!m.left)for(const v of seg)for(let n=Math.ceil(v.from/15)*15;n<v.to;n+=15){if(!C.slotProblem(S,{date:picked,staffId:m.id,start:n,duration:Math.min(15,v.to-n)}))cells+='<button type="button" class="cell" data-act="slot" data-id="'+esc(m.id+'|'+n)+'" aria-label="'+esc(m.name+' '+C.time(n))+'" style="'+pos(n,Math.min(n+15,v.to))+'">+ '+C.time(n)+'</button>'}

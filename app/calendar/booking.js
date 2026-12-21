@@ -76,11 +76,15 @@ function bookingView(a){
  const tools=(movable(a)?b('Перенести','move-start',a.id):'')+(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
  openDialog('Запис',row('Клієнт',esc(c?.name||'—'))+row('Телефон',esc(can('clientView')&&c?.phone||'—'))+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(tools?'<div class="form-actions">'+tools+'</div>':''));
 }
+const byPriority=(a,b)=>(a.priority||100)-(b.priority||100);
+// Most booked service first; ties keep the list order.
+const popular=list=>{const n=new Map();for(const a of S.bookings)n.set(a.serviceId,(n.get(a.serviceId)||0)+1);return list.slice().sort((x,y)=>(n.get(y.id)||0)-(n.get(x.id)||0))[0]};
+const anyMaster='Будь-який вільний (за пріоритетом)';
 function bookingDialog(old=null,staffId='',start=null){
  if(!can('bookEdit')||old&&!ownCard(old.staffId))return;
  if(!masters().length||!S.services.length)return openDialog('Потрібні майстер і послуга',!isOwner()?'<p class="sub">Власник ще не додав майстрів або послуги.</p>':'<p class="sub">Додайте майстра й послугу у відповідних розділах.</p><div class="actions"><a class="btn" href="#staff" data-act="close">Майстри</a><a class="btn" href="#services" data-act="close">Послуги</a></div>');
- const choice=old?.serviceId||S.services.find(x=>x.staffIds.includes(staffId))?.id||S.services[0].id;
- const m=old?.staffId||staffId||find(S.services,choice).staffIds.find(i=>!find(S.staff,i)?.left)||'';
+ const choice=old?.serviceId||popular(S.services.filter(x=>x.staffIds.includes(staffId)))?.id||popular(S.services).id;
+ const m=old?.staffId||staffId||[...masters()].filter(x=>!x.left&&ownCard(x.id)&&find(S.services,choice).staffIds.includes(x.id)).sort(byPriority)[0]?.id||'';
  const d=old?.date||picked;
  const initial=old?.start??start??C.free(S,m,d,find(S.services,choice).duration)[0]??(C.venue(S,d)?.from??540);
  const client=old?.clientId||'';
@@ -88,7 +92,7 @@ function bookingDialog(old=null,staffId='',start=null){
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
  '<div class="field full">Клієнт'+input('clientId','hidden',client)+input('clientSearch','search','','placeholder="'+(can('clientView')?'Ім’я або телефон':'Ім’я клієнта')+'" aria-label="Пошук клієнта" autocomplete="off"')+'<div id="client-found"></div></div>'+
  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',input('inlineName','text','','maxlength="120"'))+field('Телефон',input('inlinePhone','tel','','maxlength="40"'))+'</div>'+
- field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().filter(x=>ownCard(x.id)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
+ field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('',anyMaster,m)+masters().filter(x=>ownCard(x.id)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
  field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
  '<div class="full"><div id="slot-hints" class="slots"></div></div>',old?'Зберегти зміни':'Створити запис'));
@@ -114,18 +118,29 @@ function bookingFields(f,old){
  const srv=find(S.services,f.elements.serviceId.value);
  const validStaff=x=>srv?.staffIds.includes(x.id)||(old?.serviceId===srv?.id&&old?.staffId===x.id);
  const m=f.elements.staffId, prev=m.value;
- m.innerHTML=opt('','Виберіть майстра','')+masters().filter(x=>ownCard(x.id)&&validStaff(x)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,prev)).join('');
- if(!m.value&&m.options.length===2)m.selectedIndex=1;
+ const list=[...masters()].filter(x=>ownCard(x.id)&&validStaff(x)&&(!x.left||x.id===old?.staffId)).sort(byPriority);
+ m.innerHTML=opt('',anyMaster,'')+list.map(x=>opt(x.id,x.name,prev)).join('');
+ // Until the user asks for "any", the first master by priority is chosen.
+ if(!m.value&&!f.dataset.any&&list.length)m.value=list[0].id;
  const d=f.elements.date.value, dur=old&&old.serviceId===srv?.id?old.duration:srv?.duration;
- const slots=dur&&C.dateOK(d)&&m.value?C.free(old?{...S,bookings:S.bookings.filter(a=>a.id!==old.id)}:S,m.value,d,dur):[];
- f.querySelector('#slot-hints').innerHTML=slots.length?'<span class="muted">Найближчі слоти:</span>'+slots.slice(0,8).map(n=>b(C.time(n),'use-time',C.time(n),'tiny')).join(''):'<span class="muted">'+(m.value?'Готових слотів на цю дату не знайдено.':'Виберіть майстра для підказок часу.')+'</span>';
+ // Free times of the chosen master, or of everyone: each time goes to the first free master by priority.
+ const base=old?{...S,bookings:S.bookings.filter(a=>a.id!==old.id)}:S,times=new Map();
+ if(dur&&C.dateOK(d))for(const x of m.value?list.filter(y=>y.id===m.value):list)for(const n of C.free(base,x.id,d,dur))if(!times.has(n))times.set(n,x);
+ const slots=[...times].sort((x,y)=>x[0]-y[0]);
+ f.querySelector('#slot-hints').innerHTML=slots.length?'<span class="muted">Вільний час:</span>'+slots.slice(0,12).map(([n,x])=>b(C.time(n)+(m.value?'':' · '+x.name.split(' ')[0]),'use-time',C.time(n)+'|'+(m.value?'':x.id),'tiny')).join(''):'<span class="muted">Вільного часу на цю дату немає.</span>';
 }
 forms['book']=(fd,next,id)=>{
   const serviceId=fd.get('serviceId'),srv=find(next.services,serviceId),old=find(next.bookings,id);
-  const staffId=fd.get('staffId'),date=fd.get('date'),start=C.min(fd.get('start')),stat=fd.get('status');
+  let staffId=fd.get('staffId');const date=fd.get('date'),start=C.min(fd.get('start')),stat=fd.get('status');
   let clientId=fd.get('clientId');if(!clientId)throw Error('Виберіть наявного клієнта або створіть нового.');
   if(clientId==='__new'){const c={id:C.id(),...cleanClient(next,fd.get('inlineName'),fd.get('inlinePhone'))};next.clients.push(c);clientId=c.id}
-  if(!srv||!staffId)throw Error('Виберіть послугу та майстра.');
+  if(!srv)throw Error('Виберіть послугу.');
+  if(!staffId&&old)throw Error('Виберіть майстра.');
+  if(!staffId){
+   const free=next.staff.filter(m=>C.bookable(m)&&!m.left&&ownCard(m.id)&&srv.staffIds.includes(m.id)).sort(byPriority).find(m=>!C.slotProblem(next,{staffId:m.id,date,start,duration:srv.duration}));
+   if(!free)throw Error('На цей час немає вільного майстра.');
+   staffId=free.id;
+  }
   if(!srv.staffIds.includes(staffId)&&!(old?.staffId===staffId&&old?.serviceId===serviceId))throw Error('Майстер не виконує цю послугу.');
   if(!old&&!C.active({status:stat}))throw Error('Новий запис має бути запланованим або підтвердженим.');
   const snap=old?.serviceId===serviceId?old:{duration:srv.duration,serviceName:srv.name,price:srv.price};
@@ -158,10 +173,15 @@ Object.assign(actions,{
   f.elements.clientId.value=v;bookingFields(f,find(S.bookings,f.dataset.id));
   (v==='__new'?f.elements[f.elements.inlineName.value?'inlinePhone':'inlineName']:v?f.elements.serviceId:f.elements.clientSearch).focus();
  },
- 'use-time':v=>db.querySelector('[name=start]').value=v
+ 'use-time':v=>{
+  const f=db.querySelector('form'),[t,id]=v.split('|');f.elements.start.value=t;
+  if(id){f.dataset.any='';f.elements.staffId.value=id;bookingFields(f,find(S.bookings,f.dataset.id))}
+ }
 });
 document.addEventListener('change',e=>{
- const f=e.target.closest('[data-form=book]');if(f&&['clientId','serviceId','staffId','date'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
+ const f=e.target.closest('[data-form=book]');
+ if(f&&e.target.name==='staffId')f.dataset.any=e.target.value?'':'1';
+ if(f&&['clientId','serviceId','staffId','date'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
 });
 document.addEventListener('input',e=>{if(e.target.name==='clientSearch')clientPicker(e.target.form)});
 // Enter in the search takes the first match instead of submitting the booking.

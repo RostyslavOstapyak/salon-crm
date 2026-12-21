@@ -47,6 +47,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/data',403,put(desk,fresh.rev,e));await check('/api/data',200,put(owner,fresh.rev,e));
   const cur=await data(owner),bad=JSON.parse(JSON.stringify(cur.data));bad.expenses[0].amount=-5;await check('/api/data',422,put(owner,cur.rev,bad));
   const rate=JSON.parse(JSON.stringify(cur.data));rate.staff[0].rate=150;await check('/api/data',403,put(desk,cur.rev,rate));
+  const pay=JSON.parse(JSON.stringify((await data(owner)).data));pay.payouts=[{staffId:pay.staff[0].id,month:'2026-11'}];const rev=(await data(owner)).rev;await check('/api/data',403,put(desk,rev,pay));await check('/api/data',200,put(owner,rev,pay));assert(!JSON.stringify((await data(desk)).data).includes('payouts'));
   pass('Expenses and pay rates are owner-only and validated on server');}
  {const Core=require('../core.js'),s=Core.empty();s.staff=[{id:'p',name:'P',color:'#112233',rate:100,percent:20,week:Array.from({length:7},()=>Core.row(600,1080,Core.row(780,840))),overrides:{}}];
   s.services=[{id:'a',name:'A',duration:60,price:1000,staffIds:['p']}];s.clients=[{id:'c',name:'C',phone:'0501234567'}];
@@ -188,6 +189,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const all=JSON.parse(JSON.stringify(roles));Object.assign(all[1].perms,{teamView:true,teamEdit:true});await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:all}});
   await check('/api/team/role',200,post({name:'halyna',role:'master'},owner));
   for(const edit of [d=>d.staff.at(-1).left=C.dateKey(),d=>d.staff.push({...d.staff[0],id:'no-account'})]){const v=await data(hc),x=JSON.parse(JSON.stringify(v.data));edit(x);await check('/api/data',403,put(hc,v.rev,x))}
+  {const v=await data(hc),x=JSON.parse(JSON.stringify(v.data));x.staff.at(-1).priority=2;await check('/api/data',403,put(hc,v.rev,x));
+   const o=await data(owner),y=JSON.parse(JSON.stringify(o.data));y.staff.find(m=>m.id==='hired').priority=2;await check('/api/data',200,put(owner,o.rev,y));y.staff.find(m=>m.id==='hired').priority=0;await check('/api/data',422,put(owner,(await data(owner)).rev,y));
+   pass('Master priority is set by the owner only and must be 1–99');}
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
   cur=await data(owner);const bye=JSON.parse(JSON.stringify(cur.data));bye.staff.find(m=>m.id==='hired').left=C.dateKey();
   await check('/api/data',200,put(owner,cur.rev,bye));

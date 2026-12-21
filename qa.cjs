@@ -34,6 +34,12 @@ const records=await evaluate('('+ (async function(){
  click('pick-client','n3');ok(Q('dialog [name=clientId]').value==='n3'&&Q('dialog [name=clientSearch]').hidden&&Q('#client-found').textContent.includes('Ірина'),'Found client is chosen');
  click('pick-client','');type('099 123 45 67');click('pick-client','__new');ok(Q('dialog [name=inlinePhone]').value==='099 123 45 67'&&!Q('#new-client-fields').hidden,'Searched number starts the new client');
  ok(!Array.from(document.querySelectorAll('dialog button')).some(x=>x.textContent==='Назад'),'Dialog has no second close button');click('close')}
+ {const keep=clone(S),n=clone(S),cnt=id=>S.bookings.filter(a=>a.serviceId===id).length,top=S.services.slice().sort((x,y)=>cnt(y.id)-cnt(x.id))[0].id;
+ find(n.staff,'ol').priority=1;save(n);click('new-book');
+ ok(Q('dialog [name=serviceId]').value===top&&(top!=='classic'&&top!=='relax'||Q('dialog [name=staffId]').value==='ol'),'New booking starts with the most booked service and the priority master');
+ set('serviceId','classic');ok(Q('dialog [name=staffId]').value==='ol','Priority master is chosen after the service changes');
+ set('staffId','');ok(Q('dialog [name=staffId]').value===''&&Q('#slot-hints').textContent.includes('·')&&!C.valid({...S,staff:S.staff.map(m=>m.id==='ol'?{...m,priority:0}:m)}),'Any master shows free times of everyone; bad priority is rejected');
+ click('close');save(keep)}
  click('new-book');set('clientId','__new');set('inlineName','QA Клієнт');set('inlinePhone','099 000 56 71');set('serviceId','classic');set('staffId','ma');set('start','09:00');submit();
  const visit=S.bookings.find(x=>x.date===date&&x.start===540&&x.staffId==='ma');
  ok(visit&&S.bookings.length===originalLength+1&&!Q('#dialog').open,'Create new client and booking from calendar');
@@ -59,6 +65,7 @@ const records=await evaluate('('+ (async function(){
  const col=id=>Q('.staff-track[data-m='+id+']').classList,lit=()=>col('ma').contains('drop-ok')&&col('ol').contains('drop-no')&&Q('[data-col=ol]').classList.contains('drop-no'),clean=()=>!Q('.drop-ok,.drop-no');
  ok(clean(),'No columns are marked outside a move');start('a0');ok(lit(),'Move mode lights suitable masters and dims the rest');click('move-stop');ok(clean(),'Cancelled move removes the marks');
  const d=new DataTransfer(),ev=(type)=>Q('.appt[data-id=a0]').dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:d}));ev('dragstart');await wait();ok(lit(),'Dragging marks the columns');ev('dragend');ok(clean(),'Drag end removes the marks');save(clone(before));render();}
+ {const t=clone(before);t.bookings.push({id:'cl1',date,clientId:'n1',staffId:'ma',serviceId:'classic',start:1000,status:'booked',duration:30,serviceName:'Класика',price:100});save(t);render();ok(!Q('.cal-info').textContent.includes('Зайнято')&&!Q('.staff-head .load'),'Calendar shows no load percent');click('call-list');ok(Q('#dialog .call-list').textContent.includes('Треба')||Q('#dialog .call-list [data-act=confirm-book][data-id=cl1]'),'Call list opens with the booked visit');click('confirm-book','cl1');await wait();ok(S.bookings.find(x=>x.id==='cl1').status==='confirmed','Confirm button sets status Підтверджено');click('close');save(before);render();}
  const gone=clone(before);gone.staff.find(x=>x.id==='iv').left=C.add(date,-1);gone.bookings=gone.bookings.filter(a=>a.staffId!=='iv'||a.date<date);save(gone);render();
  ok(!Q('.staff-track[data-m=iv]')&&!Q('[name=staffFilter] [value=iv]'),'Dismissed master leaves the calendar after the last day');click('new-book');ok(!Q('dialog [name=staffId] [value=iv]'),'Dismissed master is not offered for new bookings');click('close');save(before);render();}
  await nav('staff');Q('.name-pick[data-id=ol]').click();await new Promise(r=>setTimeout(r,200));ok(Q('.staff-item[aria-current]').dataset.id==='ol'&&Q('[data-form=shifts]').dataset.id==='ol','Name in the schedule table picks the employee');click('pick-staff','ma');await new Promise(r=>setTimeout(r,200));ok(Q('[data-form=shifts]').dataset.id==='ma','Employee chip picks the employee');
@@ -175,10 +182,13 @@ await evaluate("location.hash='economy'");await poll(()=>evaluate("document.quer
 await evaluate("document.querySelector('[data-id=costs]').click()");
 await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form');f.elements.amount.value='500';f.requestSubmit()})()");
 await poll(()=>evaluate("S.expenses.length===1&&S.expenses[0].amount===500&&document.querySelector('.eco-kpis').textContent.includes('500 грн')"));
-await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form'),c=f.elements.category,pick=v=>{c.value=v;c.dispatchEvent(new Event('change',{bubbles:true}))};pick('Інше');if(f.querySelector('[data-note]').textContent!=='Примітка')throw Error('note label');pick('__new');f.elements.custom.value='Навчання';f.elements.amount.value='100';f.requestSubmit();document.querySelector('[data-act=new-expense]').click()})()");
-await poll(()=>evaluate("S.expenses.length===2&&S.expenses[1].category==='Навчання'&&[...document.querySelector('dialog form').elements.category.options].some(o=>o.value==='Навчання')"));
+await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form'),pick=v=>[...f.querySelectorAll('[data-act=exp-cat]')].find(x=>x.dataset.id===v).click();if(f.querySelector('[data-id=Зарплата]'))throw Error('no pay category');pick('__new');f.elements.custom.value='Навчання';f.elements.amount.value='100';f.requestSubmit();document.querySelector('[data-act=new-expense]').click()})()");
+await poll(()=>evaluate("S.expenses.length===2&&S.expenses[1].category==='Навчання'&&!!document.querySelector('dialog [data-act=exp-cat][data-id=Навчання]')"));
 await evaluate("dlg.close()");
 await evaluate("document.querySelector('[data-id=pay]').click()");await poll(()=>evaluate("!!document.querySelector('.eco-row')"));
+await evaluate("document.querySelector('[data-act=eco-paid]').click()");await poll(()=>evaluate("S.payouts.length===1&&S.payouts[0].month===ecoMonth&&document.querySelector('[data-act=eco-paid]').checked&&!document.querySelector('.eco-detail')"));
+await evaluate("document.querySelector('[data-act=eco-paid]').click()");await poll(()=>evaluate("S.payouts.length===0&&!document.querySelector('[data-act=eco-paid]').checked"));
+if(!await evaluate("(()=>{const e=(d,o={})=>({id:'r',date:d,category:'Оренда',amount:70,...o}),m=x=>C.econ({...S,expenses:[x]},'2026-02','2026-03-01').expenses;return C.valid({...S,expenses:[e('2026-01-05',{category:'Зарплата'})]})===false&&C.valid({...S,payouts:[{staffId:'none',month:'2026-01'}]})===false&&m(e('2026-01-31',{repeat:true}))[0]?.date==='2026-02-28'&&m(e('2026-01-31')).length===0&&m(e('2026-03-01',{repeat:true})).length===0})()"))throw Error('repeating expenses or paid mark rules');
 await evaluate("document.querySelector('.eco-row').click()");
 await poll(()=>evaluate("!!document.querySelector('.eco-detail')&&document.querySelector('.eco-toggle').getAttribute('aria-expanded')==='true'"));
 records.push('Economy: expense is saved, totals update, a master row expands to details');
