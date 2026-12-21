@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('fs'),path=require('path');
-const files=['.','server'].flatMap(d=>fs.readdirSync(d).filter(f=>/\.(js|cjs|css|html)$/.test(f)).map(f=>path.join(d,f)));
+const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?(['.git','server-data','node_modules'].includes(e.name)?[]:walk(path.join(d,e.name))):[path.join(d,e.name)]);
+const files=walk('.').filter(f=>/\.(js|cjs|css|html)$/.test(f));
 const marker=/\b(todo|fixme|hack|xxx|workaround|known issue|later|temporary)\b|потім|пізніше|тимчасово|виправити згодом|баг/i;
 const comment=/(?:^|[^:\\'"`])\/\/(.*)$|\/\*([\s\S]*?)\*\/|<!--([\s\S]*?)-->/gm;
 const problems=[];
@@ -11,7 +12,9 @@ for(const f of files){
   if(marker.test(body))problems.push(f+':'+(text.slice(0,m.index).split('\n').length)+'  '+body.trim().slice(0,90));
  }
 }
-const same=['app.js','styles.css','index.html','theme.js'].filter(f=>fs.readFileSync(f,'utf8')!==fs.readFileSync(path.join('server',f),'utf8'));
-for(const f of same)problems.push(f+': корінь і server/ відрізняються, скопіюйте server/'+f+' у корінь');
+const listed=[...fs.readFileSync('index.html','utf8').matchAll(/src="(app\/[^"]+)"/g)].map(m=>path.normalize(m[1]));
+const scripts=files.filter(f=>f.startsWith('app'+path.sep));
+for(const f of scripts)if(!listed.includes(f))problems.push(f+': не підключений в index.html');
+for(const f of listed)if(!scripts.includes(f))problems.push(f+': є в index.html, але файлу немає');
 if(problems.length){console.error('Знайдено проблеми:\n'+problems.join('\n'));process.exit(1)}
-console.log('LINT OK: '+files.length+' файлів, відкладених коментарів немає, копії збігаються');
+console.log('LINT OK: '+files.length+' файлів, відкладених коментарів немає, усі скрипти підключені');

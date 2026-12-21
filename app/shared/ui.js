@@ -1,0 +1,20 @@
+'use strict';
+// Діалог, поля графіка та конфлікти.
+function rangeEditor(i,label,r,pauses){
+ const time=(caption,name,value)=>'<label class="time"><span>'+caption+'</span>'+input(name+i,'time',value)+'</label>';
+ return '<div class="edit-row'+(pauses?'':' simple')+'"><strong class="day">'+label+'</strong><label class="works"><input type="checkbox" name="on'+i+'" '+(r?'checked':'')+'> Працює</label>'+time('Початок','from',C.time(r?.from??540))+time('Кінець','to',C.time(r?.to??1080))+(pauses?time('Перерва з','pauseFrom',r?.pause?C.time(r.pause.from):'')+time('Перерва до','pauseTo',r?.pause?C.time(r.pause.to):''):'')+'</div>';
+}
+function saveButton(){return '<div class="error" role="alert"></div><div class="form-actions"><button class="btn primary">Зберегти</button></div>'}
+function scheduleNote(type){if(type==='book')return 'Запис збережено.';const n=['hours','shifts','override'].includes(type)?C.impacted(S).length:0;return n?'Збережено. Є конфлікти з записами: '+n+'. Їх видно в календарі й у «Команді».':'Зміни збережено.'}
+function conflictBanner(){const n=C.impacted(S).length;return n?'<div class="notice conflict-note" role="alert"><span><strong>'+n+' '+(n===1?'запис не збігається':'записів не збігаються')+' з графіком.</strong> Зв’яжіться з клієнтами й перенесіть їх вручну.</span>'+b('Показати конфлікти','show-conflicts','','tiny')+'</div>':''}
+function conflictList(){
+ const chip=t=>'<span class="chip-s">'+esc(t)+'</span>';
+ return '<p class="sub">Система нічого не переносить сама. Зв’яжіться з клієнтом, домовтеся про новий час і перенесіть запис вручну.</p><div class="conflict-list">'+C.conflicts(S).map(x=>{const a=x.booking,c=find(S.clients,a.clientId);return '<article class="conflict"><div class="conflict-head"><strong>'+esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration)+'</strong><span class="badge bad">'+esc(x.reason)+'</span></div><p>'+esc(c?.name||'—')+' · <span class="phone">'+esc(c?.phone||'')+'</span> · '+esc(a.serviceName)+' · '+esc(nameOf(S.staff,a.staffId))+'</p><div class="suggest"><span class="muted">Інший майстер цього дня:</span>'+(x.others.map(o=>chip(o.name+' · '+C.time(o.start))).join('')||'<span class="muted">вільних немає</span>')+'</div><div class="suggest"><span class="muted">Цей майстер вільний:</span>'+(x.days.map(d=>chip(dayShort(d.date)+' · '+C.time(d.start))).join('')||'<span class="muted">найближчими тижнями немає</span>')+'</div><div class="actions">'+b('Відкрити запис','edit-book',a.id,'tiny')+'</div></article>'}).join('')+'</div>';
+}
+function openDialog(title,body){db.innerHTML='<div class="dialog-head"><h2 id="dialog-title">'+title+'</h2>'+b('Закрити','close','','tiny')+'</div>'+body;if(!dlg.open)dlg.showModal()}
+function form(type,id,body,saveLabel='Зберегти'){return '<form data-form="'+type+'" data-id="'+esc(id||'')+'"><div class="form-grid">'+body+'</div><div class="error" role="alert"></div><div class="form-actions">'+b('Назад','close')+'<button class="btn primary">'+saveLabel+'</button></div></form>'}
+function getRange(f,i,pauses){if(!f.get('on'+i))return null;const a=C.min(f.get('from'+i)),z=C.min(f.get('to'+i)),p=f.get('pauseFrom'+i),q=f.get('pauseTo'+i);const r=C.row(a,z,pauses&&(p||q)?C.row(C.min(p),C.min(q)):null);if(!C.shiftOK(r))throw Error('Зміна має закінчуватися після початку, а перерва має бути повністю всередині зміни.');return r}
+Object.assign(actions,{
+ 'close':()=>dlg.close(),
+ 'show-conflicts':()=>openDialog('Конфлікти графіка',conflictList())
+});

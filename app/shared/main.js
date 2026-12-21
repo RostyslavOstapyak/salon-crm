@@ -1,0 +1,30 @@
+'use strict';
+// Навігація, відмальовка та диспетчер подій. Завантажується останнім.
+const moved={schedule:'staff',data:'settings'}; // addresses from before the sections were regrouped
+function page(){const h=location.hash.slice(1),v=moved[h]||h;return (isOwner()?['calendar','clients','staff','services','economy','settings']:['calendar','clients']).includes(v)?v:'calendar'}
+function render(){
+ const p=page();app.dataset.page=p;document.querySelectorAll('[data-nav]').forEach(a=>a.dataset.nav===p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+({calendar,clients,staff:staffPage,services,economy,settings}[p]());
+ fitCalendar();nowLine(true);
+ if(p==='settings'&&window.SalonServer)window.SalonServer.mountTeam();
+}
+document.addEventListener('submit',async e=>{
+ const f=e.target;if(!f.dataset.form)return;e.preventDefault();
+ if(f.dataset.saving)return;f.dataset.saving='yes';const submitter=f.querySelector('button[type=submit],button:not([type])');if(submitter)submitter.disabled=true;
+ const type=f.dataset.form,id=f.dataset.id,fd=new FormData(f),next=clone(S);
+ try{
+ if(Object.hasOwn(forms,type))forms[type](fd,next,id);
+ if(window.SalonServer)await saveServer(next);else save(next);if(dlg.open)dlg.close();render();notify(scheduleNote(type));
+ }catch(error){err(f,error.message||'Не вдалося зберегти зміни.')}finally{delete f.dataset.saving;if(submitter)submitter.disabled=false}
+});
+document.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-act]');if(!btn)return;
+ const a=btn.dataset.act,v=btn.dataset.id;
+ try{
+ if(Object.hasOwn(actions,a))await actions[a](v,btn);
+ }catch(error){const f=btn.closest('form');if(f)err(f,error.message);else notify(error.message)}
+});
+window.salonFresh=(data)=>{S=data};
+window.salonRefresh=(data)=>{S=data;render()};
+addEventListener('hashchange',render);addEventListener('resize',fitCalendar);setInterval(nowLine,30000);
+render();

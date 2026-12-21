@@ -2,8 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),https=require('node:https'),crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const derive=promisify(crypto.scrypt);
-const Core=require('./core.js');
-const root=__dirname, directory=path.resolve(process.env.SALON_DATA_DIR||path.join(root,'server-data'));
+const Core=require('../core.js');
+const root=__dirname, web=path.join(root,'..'), directory=path.resolve(process.env.SALON_DATA_DIR||path.join(root,'server-data'));
 const host=process.env.SALON_HOST||'127.0.0.1',port=Number(process.env.SALON_PORT||8768);
 const tls=Boolean(process.env.SALON_TLS_CERT&&process.env.SALON_TLS_KEY);
 const local=host==='127.0.0.1'||host==='::1';
@@ -32,8 +32,28 @@ if(!fs.existsSync(file))atomic(file,JSON.stringify(state));
 let setupCode=!state.users.length?(fs.existsSync(setupFile)?fs.readFileSync(setupFile,'utf8').trim():crypto.randomBytes(18).toString('hex')):'';
 if(setupCode&&!fs.existsSync(setupFile))atomic(setupFile,setupCode+'\n');
 if(!setupCode&&fs.existsSync(setupFile))fs.unlinkSync(setupFile);
-function commit(n,by,event){
- n.audit=[...state.audit,{at:new Date().toISOString(),by,event}].slice(-800);
+// Journal lines name the record only: no phones, notes or passwords.
+function changes(prev,next){
+ const out=[],add=(type,text)=>out.push({type,text});
+ const diff=(key,fn)=>{const old=new Map((prev[key]||[]).map(x=>[x.id,x]));
+  for(const x of next[key]||[]){const o=old.get(x.id);old.delete(x.id);if(!o)fn('Додано',x);else if(!same(o,x))fn('Змінено',x,o)}
+  for(const x of old.values())fn('Видалено',x)};
+ diff('clients',(v,x)=>add('clients',v+' клієнта: '+x.name));
+ diff('bookings',(v,x,o)=>add('bookings',v+' запис: '+x.date+' '+Core.time(x.start)+', '+([...next.staff,...prev.staff].find(m=>m.id===x.staffId)?.name||'?')+(o&&o.status!==x.status?' ('+Core.statuses[x.status]+')':'')));
+ diff('staff',(v,x,o)=>{const plain=({week,overrides,...m})=>m;
+  if(!o||!same(plain(o),plain(x)))add('staff',v+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
+  if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name)});
+ diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
+ diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
+ if(!same(prev.hours,next.hours))add('schedule','Змінено години салону');
+ if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну');
+ return out;
+}
+function commit(n,by,event,items=[]){
+ const entry={at:new Date().toISOString(),by,event};
+ if(items.length)entry.items=items.slice(0,20);
+ if(items.length>20)entry.more=items.length-20;
+ n.audit=[...state.audit,entry].slice(-800);
  // Save the last good copy before replacing the only working state.
  const stamp=new Date().toISOString().replace(/[:.]/g,'-');
  const backup='snapshot-'+stamp+'-'+crypto.randomBytes(4).toString('hex')+'.json';
@@ -57,7 +77,10 @@ function respond(res,status,body){res.writeHead(status,{'Content-Type':'applicat
 const config=new URL(origin);
 const allowedHost=new Set([config.host.toLowerCase()]);
 if(local&&!tls&&host==='127.0.0.1')allowedHost.add('localhost:'+port);
-const staticFiles={'/':['index.html','text/html; charset=utf-8'],'/styles.css':['styles.css','text/css; charset=utf-8'],'/theme.js':['theme.js','text/javascript; charset=utf-8'],'/core.js':['core.js','text/javascript; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/server-ui.js':['server-ui.js','text/javascript; charset=utf-8']};
+const asset=(name,type,base=web)=>[path.join(base,name),type+'; charset=utf-8'];
+const staticFiles={'/':asset('index.html','text/html'),'/styles.css':asset('styles.css','text/css'),'/theme.js':asset('theme.js','text/javascript'),'/core.js':asset('core.js','text/javascript'),'/server-ui.js':asset('server-ui.js','text/javascript',root)};
+// The interface scripts are exactly those index.html lists.
+for(const [,name] of fs.readFileSync(path.join(web,'index.html'),'utf8').matchAll(/src="(app\/[\w\/-]+\.js)"/g))staticFiles['/'+name]=asset(name,'text/javascript');
 function verifyOrigin(req){
  const matching=req.headers.origin===origin||(local&&!tls&&host==='127.0.0.1'&&req.headers.origin==='http://localhost:'+port);
  if(!matching||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail(403,'Запит не з цього сайту.');
@@ -89,7 +112,7 @@ async function route(req,res){
  try{
   if(!allowedHost.has(String(req.headers.host||'').toLowerCase()))fail(421,'Адреса сервера не збігається.');
   const u=new URL(req.url,origin),p=u.pathname,method=req.method;
-  if(method==='GET'&&Object.hasOwn(staticFiles,p)){const [n,t]=staticFiles[p];let v=fs.readFileSync(path.join(root,n));if(p==='/')v=v.toString('utf8').replace('src="app.js"','src="server-ui.js"');res.writeHead(200,{'Content-Type':t});return res.end(v)}
+  if(method==='GET'&&Object.hasOwn(staticFiles,p)){const [n,t]=staticFiles[p];let v=fs.readFileSync(n);if(p==='/')v=v.toString('utf8').replaceAll('<script defer src="app/','<script type="text/plain" data-src="app/').replace('src="core.js"></script>','src="core.js"></script><script defer src="server-ui.js"></script>');res.writeHead(200,{'Content-Type':t});return res.end(v)}
   if(method==='GET'&&p==='/api/session'){const who=userFor(req);return respond(res,200,{setup:!state.users.length,user:who?{name:who.name,role:who.role}:null})}
   if(!p.startsWith('/api/'))fail(404,'Не знайдено.');
   const mut=method==='POST'||method==='PUT';
@@ -142,10 +165,11 @@ async function route(req,res){
    }
    checkCalendar(b.data,state.data);
    if(same(state.data,b.data))return respond(res,200,{rev:state.rev});
-   commit({...state,rev:state.rev+1,data:b.data},who.name,'calendar-update');
+   commit({...state,rev:state.rev+1,data:b.data},who.name,'calendar-update',changes(state.data,b.data));
    return respond(res,200,{rev:state.rev});
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');
+  if(method==='GET'&&p==='/api/audit')return respond(res,200,{audit:[...state.audit].reverse()});
   if(method==='GET'&&p==='/api/team')return respond(res,200,{users:state.users.map(({name,role,enabled})=>({name,role,enabled}))});
   if(method==='POST'&&p==='/api/team'){
    const b=await body(req),name=username(b.name);
@@ -154,12 +178,12 @@ async function route(req,res){
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(state.users.some(x=>x.name===name))fail(409,'Цей логін уже існує.');
    if(state.users.length>=35)fail(422,'До 35 акаунтів на один салон.');
-   commit({...state,users:[...state.users,person]},who.name,'team-account-created');return respond(res,201,{ok:true});
+   commit({...state,users:[...state.users,person]},who.name,'team-account-created',[{type:'accounts',text:'Створено акаунт: '+name}]);return respond(res,201,{ok:true});
   }
   if(method==='POST'&&p==='/api/team/disable'){
    const b=await body(req), name=username(b.name),x=state.users.find(u=>u.name===name&&u.role==='reception'&&u.enabled);
    if(!x)fail(404,'Активний акаунт не знайдено.');
-   commit({...state,users:state.users.map(a=>a.name===name?{...a,enabled:false}:a)},who.name,'team-account-disabled');
+   commit({...state,users:state.users.map(a=>a.name===name?{...a,enabled:false}:a)},who.name,'team-account-disabled',[{type:'accounts',text:'Відключено акаунт: '+name}]);
    for(const [key,v] of sessions)if(v.name===name)sessions.delete(key);
    return respond(res,200,{ok:true});
   }

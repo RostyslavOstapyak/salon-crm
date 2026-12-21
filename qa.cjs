@@ -107,6 +107,9 @@ await evaluate("location.hash='economy'");await poll(()=>evaluate("document.quer
 await evaluate("document.querySelector('[data-id=costs]').click()");
 await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form');f.elements.amount.value='500';f.requestSubmit()})()");
 await poll(()=>evaluate("S.expenses.length===1&&S.expenses[0].amount===500&&document.querySelector('.eco-kpis').textContent.includes('500 грн')"));
+await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form'),c=f.elements.category,pick=v=>{c.value=v;c.dispatchEvent(new Event('change',{bubbles:true}))};pick('Інше');if(f.querySelector('[data-note]').textContent!=='Примітка')throw Error('note label');pick('__new');f.elements.custom.value='Навчання';f.elements.amount.value='100';f.requestSubmit();document.querySelector('[data-act=new-expense]').click()})()");
+await poll(()=>evaluate("S.expenses.length===2&&S.expenses[1].category==='Навчання'&&[...document.querySelector('dialog form').elements.category.options].some(o=>o.value==='Навчання')"));
+await evaluate("dlg.close()");
 await evaluate("document.querySelector('[data-id=pay]').click()");await poll(()=>evaluate("!!document.querySelector('.eco-row')"));
 await evaluate("document.querySelector('.eco-row').click()");
 await poll(()=>evaluate("!!document.querySelector('.eco-detail')&&document.querySelector('.eco-toggle').getAttribute('aria-expanded')==='true'"));

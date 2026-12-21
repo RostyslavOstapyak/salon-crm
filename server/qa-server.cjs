@@ -1,7 +1,7 @@
 'use strict';
-const Core0=require('./core.js');
+const Core0=require('../core.js');
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),net=require('node:net');
-const C=require('./core.js'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'salon-server-test-'));
+const C=require('../core.js'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'salon-server-test-'));
 const out=[],delay=ms=>new Promise(r=>setTimeout(r,ms));let child;
 const pass=s=>{out.push(s);console.log(out.length+'. '+s)};
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
@@ -19,6 +19,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const ownerPassword='owner-test-only-246810',assistantPassword='reception-test-only-246810';
  start();await ready();
  await check('/api/data',401);assert.equal((await request('/server-data/state.json')).status,404);pass('No unauthenticated data or direct snapshot access');
+ {const html=await (await request('/')).text(),scripts=[...html.matchAll(/data-src="([^"]+)"/g)].map(m=>m[1]);assert(scripts.length&&html.includes('src="server-ui.js"')&&!html.includes('script defer src="app/'));
+ for(const s of [...scripts,'core.js','theme.js','styles.css','server-ui.js'])assert.equal((await request('/'+s)).status,200,s);assert.equal((await request('/server/server.cjs')).status,404);pass('Page and every interface file are served from the single source');}
  const code=fs.readFileSync(path.join(dir,'setup-code.txt'),'utf8').trim();
  await check('/api/setup',403,post({name:'owner',password:ownerPassword,code:'є'.repeat(36)}));
  const [,own]=await check('/api/setup',201,post({name:'owner',password:ownerPassword,code}));let owner=getCookie(own);
@@ -46,7 +48,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const cur=await data(owner),bad=JSON.parse(JSON.stringify(cur.data));bad.expenses[0].amount=-5;await check('/api/data',422,put(owner,cur.rev,bad));
   const rate=JSON.parse(JSON.stringify(cur.data));rate.staff[0].rate=150;await check('/api/data',403,put(desk,cur.rev,rate));
   pass('Expenses and pay rates are owner-only and validated on server');}
- {const Core=require('./core.js'),s=Core.empty();s.staff=[{id:'p',name:'P',color:'#112233',rate:100,percent:20,week:Array.from({length:7},()=>Core.row(600,1080,Core.row(780,840))),overrides:{}}];
+ {const Core=require('../core.js'),s=Core.empty();s.staff=[{id:'p',name:'P',color:'#112233',rate:100,percent:20,week:Array.from({length:7},()=>Core.row(600,1080,Core.row(780,840))),overrides:{}}];
   s.services=[{id:'a',name:'A',duration:60,price:1000,staffIds:['p']}];s.clients=[{id:'c',name:'C',phone:'0501234567'}];
   s.bookings=[['2026-11-02','done'],['2026-11-03','done'],['2026-11-03','cancelled'],['2026-11-04','booked']].map(([date,status],i)=>({id:'b'+i,date,clientId:'c',staffId:'p',serviceId:'a',start:600+i*60,status,duration:60,serviceName:'A',price:1000}));
   s.expenses=[{id:'e',date:'2026-11-10',category:'Оренда',amount:500,note:''}];assert(Core.valid(s));
@@ -57,6 +59,22 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const b=fs.readdirSync(path.join(dir,'backups'));assert(b.length>=4);
  assert(b.map(n=>JSON.parse(fs.readFileSync(path.join(dir,'backups',n),'utf8'))).some(v=>v.data.demo&&v.rev===1));
  assert(!fs.readFileSync(path.join(dir,'state.json'),'utf8').includes(ownerPassword));pass('Backups preserve prior valid state; database does not contain raw passwords');
+ {const cur=await data(owner),next=()=>JSON.parse(JSON.stringify(cur.data));
+  await check('/api/team',403,post({name:'intruder',password:assistantPassword},desk));await check('/api/team/disable',403,post({name:'reception'},desk));
+  for(const edit of [d=>d.staff.push({...d.staff[0],id:'new-person'}),d=>d.staff[0].name='X',d=>d.services[0].price=1,d=>d.hours[1]=null,d=>d.demo=!d.demo,d=>d.shift={days:[true,true,true,true,true,false,false],from:600,to:900,pause:null},d=>d.expenses=[],d=>d.clients.pop(),d=>d.bookings.pop()]){const d=next();edit(d);await check('/api/data',403,put(desk,cur.rev,d))}
+  assert.equal((await data(owner)).rev,cur.rev);pass('Desk account gets 403 on every owner-only action');
+  const linked=next();linked.staff.push({...linked.staff[0],id:'adm',role:'admin',login:'reception'});await check('/api/data',403,put(desk,cur.rev,linked));
+  const twice=JSON.parse(JSON.stringify(linked));twice.staff.push({...twice.staff.at(-1),id:'adm2'});await check('/api/data',422,put(owner,cur.rev,twice));
+  const wrong=next();wrong.staff[0].login='reception';await check('/api/data',422,put(owner,cur.rev,wrong));
+  await check('/api/data',200,put(owner,cur.rev,linked));assert.equal((await data(owner)).data.staff.at(-1).login,'reception');pass('Only the owner links an account to one administrator card');}
+ {const cur=await data(owner),n=JSON.parse(JSON.stringify(cur.data));n.clients.push({id:'jr',name:'Журнал Тест',phone:'0509998877'});
+  await check('/api/data',200,put(owner,cur.rev,n));
+  await check('/api/audit',401);await check('/api/audit',403,{cookie:desk});
+  const [{audit}]=await check('/api/audit',200,{cookie:owner});
+  assert.deepEqual(audit[0].items,[{type:'clients',text:'Додано клієнта: Журнал Тест'}]);assert.equal(audit[0].by,'owner');
+  assert(audit.some(a=>a.items?.some(i=>i.type==='accounts'))&&audit.some(a=>a.items?.some(i=>i.type==='expenses')));
+  const text=JSON.stringify(audit);assert(!text.includes('0509998877')&&!text.includes(ownerPassword)&&!text.includes(assistantPassword));
+  pass('Action journal records changes without phones or passwords, owner only');}
  const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
  const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
  await check('/api/password',401,post({current:assistantPassword,password:newPassword}));
