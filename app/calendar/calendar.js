@@ -1,13 +1,15 @@
 'use strict';
 // Календар: день, тиждень, лінія поточного часу.
 let calView='day';
+// A dismissed master keeps a column after dismissal only while a booking there must be moved.
+const present=(m,d)=>!m.left||d<=m.left||S.bookings.some(a=>a.staffId===m.id&&a.date===d&&C.occupies(a));
 const monday=d=>C.add(d,-C.day(d));
 const step=()=>page()==='calendar'&&calView==='day'?1:7;
 // Stretch the day to the window height; the CSS minimum keeps short windows readable.
 function fitCalendar(){
  const g=$('.calendar-grid,.week-grid');if(!g||!g.offsetParent)return;
  const top=g.querySelector('.hour-track').getBoundingClientRect().top+scrollY,spare=innerHeight-top-parseFloat(getComputedStyle(app).paddingBottom)-2;
- g.style.setProperty('--minute',Math.max(.9,spare/g.dataset.minutes)+'px');
+ g.style.setProperty('--minute',Math.max(1.05,spare/g.dataset.minutes)+'px');
 }
 // Red line at the current time: in the day view across every master, in the week view in today's column.
 const nowMinutes=()=>{const t=new Date();return t.getHours()*60+t.getMinutes()};
@@ -40,15 +42,16 @@ function steps(){
 function calendar(){
  const ready=masters().length&&S.services.length,intro=isOwner()&&!(ready&&S.bookings.length)?steps():'';
  if(!masters().length)return head('Календар',intro?'Кілька кроків, і можна приймати записи.':'Записи клієнтів і завантаженість команди на день.')+(intro||panel(empty(ownOnly()&&!window.SalonServer.user.card?'Ваш акаунт ще не пов’язаний із карткою працівника. Зверніться до власника.':'Власник ще не додав майстрів.')));
- if(filter!=='all'&&!find(masters(),filter))filter='all';
- const staff=masters().filter(x=>filter==='all'||x.id===filter);
+ const span=calView==='week'?Array.from({length:7},(_,k)=>C.add(monday(picked),k)):[picked],team=masters().filter(m=>span.some(d=>present(m,d)));
+ if(filter!=='all'&&!find(team,filter))filter='all';
+ const staff=team.filter(x=>filter==='all'||x.id===filter);
  const h=C.venue(S,picked), all=S.bookings.filter(a=>a.date===picked&&staff.some(x=>x.id===a.staffId)).sort((a,b)=>a.start-b.start);
- const span=calView==='week'?Array.from({length:7},(_,k)=>C.add(monday(picked),k)):[picked],total=staff.reduce((v,m)=>span.reduce((u,d)=>{const z=C.loadFor(S,m.id,d);return {cap:u.cap+z.cap,used:u.used+z.used}},v),{cap:0,used:0}),count=S.bookings.filter(x=>span.includes(x.date)&&staff.some(m=>m.id===x.staffId)&&C.occupies(x)).length;
- const canBook=!can('bookEdit')||staff.length&&S.services.length;
- return head('Календар','Записи клієнтів і завантаженість команди на день.',ready&&can('bookEdit')?b('+ Новий запис','new-book','','primary'):'')+conflictBanner()+intro+
- '<div class="toolbar"><div class="controls">'+b('‹','prev','','icon-btn')+input('picked','date',picked,'aria-label="Дата календаря"')+b('›','next','','icon-btn')+b('Сьогодні','today')+(calView==='day'?'':'<span class="range-label">'+weekLabel()+'</span>')+'</div><div class="controls">'+viewSwitch()+(calView==='team'?'':select('staffFilter',opt('all','Усі майстри',filter)+masters().map(x=>opt(x.id,x.name,filter)).join('')))+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+'</div></div>'+
- (calView==='team'?'':'<div class="columns"><div class="kpi"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><p class="sub">Години салону</p></div><div class="kpi"><strong>'+count+'</strong><p class="sub">'+(calView==='week'?'Записи тижня':'Записи дня')+'</p></div><div class="kpi"><strong>'+(total.cap?Math.round(100*total.used/total.cap)+'%':'—')+'</strong><p class="sub">'+total.used+' із '+total.cap+' доступних хв</p></div></div>'+
- '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div>')+
+ const total=staff.reduce((v,m)=>span.reduce((u,d)=>{const z=C.loadFor(S,m.id,d);return {cap:u.cap+z.cap,used:u.used+z.used}},v),{cap:0,used:0}),count=S.bookings.filter(x=>span.includes(x.date)&&staff.some(m=>m.id===x.staffId)&&C.occupies(x)).length;
+ const canBook=!can('bookEdit')||S.services.length;
+ return head('Календар','Записи клієнтів і завантаженість команди на день.',ready&&can('bookEdit')?b('+ Новий запис','new-book','',intro?'':'primary'):'')+moveBar()+conflictBanner()+intro+
+ '<div class="toolbar"><div class="controls">'+b('‹','prev','','icon-btn')+input('picked','date',picked,'aria-label="Дата календаря"')+b('›','next','','icon-btn')+b('Сьогодні','today')+(calView==='day'?'':'<span class="range-label">'+weekLabel()+'</span>')+'</div><div class="controls">'+viewSwitch()+(calView==='team'?'':select('staffFilter',opt('all','Усі майстри',filter)+team.map(x=>opt(x.id,x.name,filter)).join('')))+'</div></div>'+
+ (calView==='team'?'':'<div class="cal-info"><strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><span>Записів: <strong>'+count+'</strong></span><span title="'+total.used+' із '+total.cap+' доступних хв">Зайнято: <strong>'+(total.cap?Math.round(100*total.used/total.cap)+'%':'—')+'</strong></span>'+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+
+ '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><b class="sw-booked"></b>Запис</span></div></div>')+
  (calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
  (!canBook&&!intro?'<p class="notice" style="margin-top:12px">Власник ще не додав послуг, тому записувати поки не можна.</p>':'')+
@@ -63,14 +66,14 @@ function laneBands(m,d,from,to,pos){
  return out;
 }
 const weekLabel=()=>dayShort(monday(picked))+' – '+dayShort(C.add(monday(picked),6));
-function viewSwitch(){return '<div class="seg" role="group" aria-label="Вигляд календаря">'+[['day','День'],['week','Тиждень'],['team','Графік команди']].map(([k,l])=>'<button type="button" class="seg-btn" data-act="view" data-id="'+k+'" aria-pressed="'+(calView===k)+'">'+l+'</button>').join('')+'</div>'}
+function viewSwitch(){return '<div class="seg" role="group" aria-label="Вигляд календаря">'+[['day','День'],['week','Тиждень'],['team','Графік']].map(([k,l])=>'<button type="button" class="seg-btn" data-act="view" data-id="'+k+'" aria-pressed="'+(calView===k)+'">'+l+'</button>').join('')+'</div>'}
 Object.assign(actions,{
  'prev':()=>{picked=C.add(picked,-step());render()},
  'next':()=>{picked=C.add(picked,step());render()},
  'view':v=>{calView=v;render()},
  'open-day':v=>{picked=v;calView='day';render()},
  'today':()=>{picked=today();render()},
- 'first-book':v=>{let m;for(let i=0;i<14&&!m;i++){const d=C.add(today(),i);m=masters().find(x=>S.services.some(v=>v.staffIds.includes(x.id)&&C.free(S,x.id,d,v.duration).length));if(m)picked=d}render();bookingDialog(null,m?.id||'')}
+ 'first-book':v=>{let m;for(let i=0;i<14&&!m;i++){const d=C.add(today(),i);m=masters().find(x=>!x.left&&S.services.some(v=>v.staffIds.includes(x.id)&&C.free(S,x.id,d,v.duration).length));if(m)picked=d}render();bookingDialog(null,m?.id||'')}
 });
 document.addEventListener('change',e=>{
  const n=e.target.name,v=e.target.value;

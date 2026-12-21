@@ -19,7 +19,7 @@ function save(next){if(!C.valid(next))throw Error('Дані мають поми�
 async function saveServer(next){if(!C.valid(next))throw Error('Некоректні дані.');await window.SalonServer.save(next);S=next;warning=''}
 function notify(msg){const t=$('#toast');t.textContent=msg;clearTimeout(tm);tm=setTimeout(()=>t.textContent='',4600)}
 function err(form,msg){form.querySelector('.error').textContent=msg}
-function head(title,desc,action=''){return '<header class="page-head"><div><p class="eyebrow">Робочий простір <span aria-hidden="true">/</span> CRM</p><h1>'+title+'</h1><p class="sub">'+desc+'</p></div>'+action+'</header>'}
+function head(title,desc,action=''){return '<header class="page-head"><div><h1>'+title+'</h1><p class="sub">'+desc+'</p></div>'+action+'</header>'}
 function empty(text){return '<p class="page-note">'+text+'</p>'}
 const masters=()=>S.staff.filter(C.bookable);
 const dayShort=d=>new Intl.DateTimeFormat('uk-UA',{weekday:'short',day:'numeric',month:'short'}).format(C.parseDate(d));

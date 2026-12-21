@@ -1,15 +1,86 @@
 'use strict';
-// Запис клієнта: діалог і збереження.
+// Запис клієнта: діалог, збереження та перенесення.
+// moving: the booking being placed; moving.first is the other one's new place, not saved yet.
+let moving=null,pending=null,drag=null;
+const movable=a=>can('bookEdit')&&ownCard(a.staffId)&&C.active(a);
+const moveAttr=a=>(moving&&(a.id===moving.id||a.id===moving.first?.id)?'data-moving ':'')+(movable(a)&&matchMedia('(pointer:fine)').matches?'draggable="true"':'');
+const placeText=a=>dayShort(a.date)+' '+C.time(a.start)+' · '+nameOf(S.staff,a.staffId);
+const moveLine=v=>'<p><strong>'+esc(nameOf(S.clients,v.clientId))+'</strong><br>'+esc(placeText(find(S.bookings,v.id)))+' → '+esc(placeText(v))+'</p>';
+function moveBar(){
+ const a=moving&&find(S.bookings,moving.id);if(!a){moving=null;return ''}
+ return '<div class="notice move-bar" role="status"><span>Новий час для <strong>'+esc(nameOf(S.clients,a.clientId))+'</strong> ('+a.duration+' хв): натисніть у календарі.</span>'+b('Скасувати','move-stop','','tiny')+'</div>';
+}
+// Columns that can take the booking being moved are lit, the rest are dimmed.
+function markTargets(){
+ const id=drag?.id||moving?.id,a=id&&find(S.bookings,id),srv=a&&find(S.services,a.serviceId);
+ const ok=(m,d)=>ownCard(m)&&(m===a.staffId||Boolean(srv?.staffIds.includes(m)))&&C.segments(S,m,d).length>0;
+ for(const t of app.querySelectorAll('[data-m][data-d]')){const on=Boolean(a)&&ok(t.dataset.m,t.dataset.d);t.classList.toggle('drop-ok',on);t.classList.toggle('drop-no',Boolean(a)&&!on)}
+ for(const h of app.querySelectorAll('[data-col]'))h.classList.toggle('drop-no',Boolean(a)&&!ok(h.dataset.col,picked));
+}
+function confirmMove(list){
+ pending=list;
+ openDialog('Перенести?',list.map(moveLine).join('')+'<div class="form-actions">'+b('Скасувати','move-stop')+b('Підтвердити','move-save','','primary')+'</div>');
+}
+function placeBooking(staffId,date,start){
+ const a=moving&&find(S.bookings,moving.id);if(!a||!movable(a)||!ownCard(staffId))return;
+ const v={...a,staffId,date,start},first=moving.first;
+ if(!first){
+  if(a.staffId===staffId&&a.date===date&&a.start===start)return;
+  const busy=S.bookings.filter(x=>x.id!==a.id&&x.staffId===staffId&&x.date===date&&C.occupies(x)&&C.overlaps(C.interval(x),C.interval(v)));
+  // The place itself must suit the booking before anything is said about the other one.
+  const p=C.slotProblem(S,v,false)||(busy.length>1?'Цей час перетинається з кількома записами.':busy[0]&&!movable(busy[0])?'Цей час зайнятий записом, який не можна перенести.':'');
+  if(p)return notify(p);
+  if(busy.length)return busyDialog(v,a,busy[0]);
+ }
+ const list=first?[first,v]:[v],p=C.moveProblem(S,list);
+ if(p)return notify(p);
+ confirmMove(list);
+}
+function busyDialog(v,a,other){
+ const swap=[{...a,staffId:other.staffId,date:other.date,start:other.start},{...other,staffId:a.staffId,date:a.date,start:a.start}],no=C.moveProblem(S,swap);
+ pending={swap,first:v,other:other.id};
+ openDialog('Час зайнятий','<p>'+esc(placeText(other))+': <strong>'+esc(nameOf(S.clients,other.clientId))+'</strong>, '+esc(other.serviceName)+' · '+other.duration+' хв</p>'+(no?'<p class="sub">Поміняти місцями не можна. '+esc(no)+'</p>':'')+'<div class="form-actions">'+b('Скасувати','move-stop')+b('Перенести другий запис','move-other')+(no?'':b('Поміняти місцями','move-swap','','primary'))+'</div>');
+}
+function dropPlace(e,grab){
+ const t=e.target.closest('[data-m][data-d]');if(!t)return null;
+ const g=t.closest('[data-minutes]').dataset,r=t.getBoundingClientRect(),n=+g.from+(e.clientY-r.top)/r.height*g.minutes;
+ return [t.dataset.m,t.dataset.d,grab===undefined?Math.floor(n/15)*15:Math.round((n-grab)/15)*15];
+}
+// In move mode a tap on the grid picks the place instead of opening anything.
+document.addEventListener('click',e=>{
+ if(!moving)return;const at=dropPlace(e);if(!at)return;
+ e.preventDefault();e.stopPropagation();
+ const cell=e.target.closest('.cell'),other=e.target.closest('.appt');
+ if(cell)at[2]=+cell.dataset.id.split('|')[1];else if(other)at[2]=find(S.bookings,other.dataset.id).start;
+ placeBooking(...at);
+},true);
+document.addEventListener('dragstart',e=>{
+ const x=e.target.closest?.('.appt[draggable]');if(!x)return;
+ const a=find(S.bookings,x.dataset.id),r=x.getBoundingClientRect();
+ drag={id:a.id,grab:(e.clientY-r.top)/r.height*a.duration};e.dataTransfer.setData('text/plain',a.id);e.dataTransfer.effectAllowed='move';
+ // Chrome drops the drag if the source's surroundings change inside dragstart.
+ setTimeout(markTargets);
+});
+document.addEventListener('dragover',e=>{if(drag&&e.target.closest('[data-m][data-d]'))e.preventDefault()});
+document.addEventListener('dragend',()=>{drag=null;markTargets()});
+document.addEventListener('drop',e=>{
+ if(!drag)return;const at=dropPlace(e,drag.grab);if(!at)return;
+ e.preventDefault();moving={id:drag.id};drag=null;
+ placeBooking(...at);
+ // A refused or unchanged drop leaves no move mode behind.
+ if(!dlg.open)moving=null;
+ markTargets();
+});
 function bookingView(a){
  const c=find(S.clients,a.clientId),row=(k,v)=>'<p><span class="muted">'+k+':</span> '+v+'</p>',mine=ownCard(a.staffId);
- const tools=(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
+ const tools=(movable(a)?b('Перенести','move-start',a.id):'')+(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
  openDialog('Запис',row('Клієнт',esc(c?.name||'—'))+row('Телефон',esc(can('clientView')&&c?.phone||'—'))+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(tools?'<div class="form-actions">'+tools+'</div>':''));
 }
 function bookingDialog(old=null,staffId='',start=null){
  if(!can('bookEdit')||old&&!ownCard(old.staffId))return;
  if(!masters().length||!S.services.length)return openDialog('Потрібні майстер і послуга',!isOwner()?'<p class="sub">Власник ще не додав майстрів або послуги.</p>':'<p class="sub">Додайте майстра й послугу у відповідних розділах.</p><div class="actions"><a class="btn" href="#staff" data-act="close">Майстри</a><a class="btn" href="#services" data-act="close">Послуги</a></div>');
  const choice=old?.serviceId||S.services.find(x=>x.staffIds.includes(staffId))?.id||S.services[0].id;
- const m=old?.staffId||staffId||find(S.services,choice).staffIds[0]||'';
+ const m=old?.staffId||staffId||find(S.services,choice).staffIds.find(i=>!find(S.staff,i)?.left)||'';
  const d=old?.date||picked;
  const initial=old?.start??start??C.free(S,m,d,find(S.services,choice).duration)[0]??(C.venue(S,d)?.from??540);
  const client=old?.clientId||'';
@@ -17,7 +88,7 @@ function bookingDialog(old=null,staffId='',start=null){
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
  field('Клієнт',select('clientId',opt('','Виберіть клієнта',client)+(can('clientEdit')?opt('__new','+ Новий клієнт',client):'')+S.clients.slice().sort((a,b)=>a.name.localeCompare(b.name,'uk')).map(c=>opt(c.id,c.name+(can('clientView')?' · '+c.phone:''),client)).join('')),true)+
  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',input('inlineName','text','','maxlength="120"'))+field('Телефон',input('inlinePhone','tel','','maxlength="40"'))+'</div>'+
- field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().filter(x=>ownCard(x.id)).map(x=>opt(x.id,x.name,m)).join('')))+
+ field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('','Виберіть майстра',m)+masters().filter(x=>ownCard(x.id)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
  field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
  '<div class="full"><div id="slot-hints" class="slots"></div></div>',old?'Зберегти зміни':'Створити запис'));
@@ -31,7 +102,7 @@ function bookingFields(f,old){
  const srv=find(S.services,f.elements.serviceId.value);
  const validStaff=x=>srv?.staffIds.includes(x.id)||(old?.serviceId===srv?.id&&old?.staffId===x.id);
  const m=f.elements.staffId, prev=m.value;
- m.innerHTML=opt('','Виберіть майстра','')+masters().filter(x=>ownCard(x.id)&&validStaff(x)).map(x=>opt(x.id,x.name,prev)).join('');
+ m.innerHTML=opt('','Виберіть майстра','')+masters().filter(x=>ownCard(x.id)&&validStaff(x)&&(!x.left||x.id===old?.staffId)).map(x=>opt(x.id,x.name,prev)).join('');
  if(!m.value&&m.options.length===2)m.selectedIndex=1;
  const d=f.elements.date.value, dur=old&&old.serviceId===srv?.id?old.duration:srv?.duration;
  const slots=dur&&C.dateOK(d)&&m.value?C.free(old?{...S,bookings:S.bookings.filter(a=>a.id!==old.id)}:S,m.value,d,dur):[];
@@ -57,7 +128,17 @@ Object.assign(actions,{
  'slot':v=>{const [m,n]=v.split('|');bookingDialog(null,m,Number(n))},
  'edit-book':v=>bookingView(find(S.bookings,v)),
  'change-book':v=>bookingDialog(find(S.bookings,v)),
- 'cancel-book':async v=>{const n=clone(S);find(n.bookings,v).status='cancelled';await saveServer(n);dlg.close();render();notify('Запис скасовано.')},
+ 'cancel-book':async v=>{const n=clone(S);find(n.bookings,v).status='cancelled';if(window.SalonServer)await saveServer(n);else save(n);dlg.close();render();notify('Запис скасовано.')},
+ 'move-start':v=>{moving={id:v};dlg.close();render()},
+ 'move-stop':()=>{moving=pending=null;dlg.close();render()},
+ 'move-other':()=>{moving={id:pending.other,first:pending.first};dlg.close();render()},
+ 'move-swap':()=>confirmMove(pending.swap),
+ 'move-save':async()=>{
+  const p=C.moveProblem(S,pending);if(p)throw Error(p);
+  const n=clone(S);for(const {id,staffId,date,start} of pending)Object.assign(find(n.bookings,id),{staffId,date,start});
+  if(window.SalonServer)await saveServer(n);else save(n);
+  picked=pending[0].date;moving=pending=null;dlg.close();render();notify('Запис перенесено.');
+ },
  'use-time':v=>db.querySelector('[name=start]').value=v
 });
 document.addEventListener('change',e=>{

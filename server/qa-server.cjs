@@ -33,7 +33,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  await check('/api/data',200,put(owner,0,s));assert.equal((await data(desk)).data.clients[0].name,'Анна К.');
  pass('Two independent sessions see the same clients and schedules');
  await check('/api/data',403,{...put(owner,1,s),origin:'http://other-site.invalid'});pass('Writes from another origin are refused');
- const t=C.dateKey(), d=C.add(t,(7-C.day(t))%7);
+ const t=C.dateKey(), d=C.add(t,7-C.day(t));
  const old=await data(desk);
  const findStart=C.free(s,'ma',d,60)[0];
  assert(Number.isInteger(findStart));
@@ -92,6 +92,11 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   cur=await data(owner);const own=await data(mc);
   assert(C.valid(own.data)&&own.data.staff.length===1&&own.data.bookings.length&&own.data.bookings.every(a=>a.staffId==='ma'));
   assert(!/"(rate|percent|expenses)"|000 000 00/.test(JSON.stringify(own.data)));
+  {const month=d.slice(0,7),want=C.econ(cur.data,month).staff.find(x=>x.id==='ma');assert(want.rate);
+   for(const q of ['','&id=ol','&card=ol&staffId=ol']){const [r]=await check('/api/pay?month='+month+q,200,{cookie:mc});assert.deepEqual(r,{pay:want})}
+   const text=JSON.stringify(want);for(const x of cur.data.staff)if(x.id!=='ma')assert((x.name===want.name||!text.includes(x.name))&&!text.includes('"'+x.id+'"'));
+   await check('/api/pay?month='+month,401);await check('/api/pay?month=2026-13',422,{cookie:mc});assert.equal((await check('/api/pay?month='+month,200,{cookie:desk}))[0].pay.id,'adm');await check('/api/pay?month='+month,404,{cookie:owner});
+   pass('An employee gets their own pay and nobody else’s')}
   const [{roles}]=await check('/api/team',200,{cookie:owner});await check('/api/team',403,{cookie:mc});await check('/api/roles',403,{method:'PUT',cookie:mc,data:{roles}});
   const set=async(...on)=>{const l=JSON.parse(JSON.stringify(roles));l[1].perms=Object.fromEntries(C.permKeys.map(k=>[k,on.includes(k)]));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:l}})};
   // Each permission: refused without it, accepted with it.
@@ -110,6 +115,13 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     await check('/api/data',code,put(mc,v.rev,x));
    }
   }
+  {await set('bookView','bookOwn','bookEdit');const v=await data(mc),open=a=>a.status==='booked'||a.status==='confirmed';
+   for(const forge of [a=>a.price=100000,a=>a.duration+=15,a=>a.serviceName='X']){const x=JSON.parse(JSON.stringify(v.data));forge(x.bookings.find(open));await check('/api/data',403,put(mc,v.rev,x))}
+   // The browser keeps a client that has just left its view; the next save must still pass.
+   await set('bookView','bookEdit');const w=await data(mc),x=JSON.parse(JSON.stringify(w.data));
+   const moved=x.bookings[0],was=moved.clientId,to=x.clients.find(c=>c.id!==was).id;for(const a of x.bookings)if(a.clientId===was)a.clientId=to;await check('/api/data',200,put(mc,w.rev,x));
+   const after=await data(mc);assert(!after.data.clients.some(c=>c.id===was));x.bookings.find(a=>a.id===moved.id).status='done';await check('/api/data',200,put(mc,after.rev,x));}
+  await set('serviceView','serviceEdit');assert((await data(mc)).data.staff.length>1);
   const end=await data(owner);assert(end.data.staff.length===cur.data.staff.length&&end.data.bookings.length===cur.data.bookings.length&&end.data.clients.length===cur.data.clients.length+1);
   assert.deepEqual(end.data.staff.map(x=>[x.rate,x.percent]),cur.data.staff.map(x=>[x.rate,x.percent]));
   pass('Every permission is refused when off and allowed when on; hidden data survives');
@@ -120,6 +132,31 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/team/role',200,post({name:'maria',role:'master'},owner));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
   pass('Owner creates, assigns and deletes roles; an assigned role cannot be deleted');
   const last=await data(owner),un=JSON.parse(JSON.stringify(last.data));delete un.staff.find(x=>x.id==='ma').login;await check('/api/data',200,put(owner,last.rev,un));}
+ {const pw='cleaner-test-only-135790',acc={name:'halyna',password:pw,role:'cleaner'};
+  const hire=(cur,login='halyna')=>{const n=JSON.parse(JSON.stringify(cur.data));n.staff.push({id:'hired',name:'Нова Людина',role:'cleaner',color:'#112233',phone:'0671112233',telegram:'@nova',login,week:n.staff[0].week,overrides:{}});return n};
+  const send=(cookie,cur,next,account)=>({method:'PUT',cookie,data:{rev:cur.rev,data:next,account}});
+  let cur=await data(owner);
+  await check('/api/data',403,send(desk,cur,cur.data,acc));
+  await check('/api/data',422,send(owner,cur,cur.data,acc));
+  await check('/api/data',422,send(owner,cur,hire(cur),{...acc,password:'short'}));
+  await check('/api/data',409,send(owner,cur,hire(cur,'maria'),{...acc,name:'maria'}));
+  assert.equal((await data(owner)).rev,cur.rev);
+  await check('/api/data',200,send(owner,cur,hire(cur),acc));
+  const [,h]=await check('/api/login',200,post({name:'halyna',password:pw}));const hc=getCookie(h),mine=await data(hc);
+  assert(mine.data.staff.length===1&&mine.data.staff[0].phone==='0671112233'&&!mine.data.bookings.length&&!mine.data.clients.length);
+  assert((await data(desk)).data.staff.filter(m=>m.login!=='reception').every(m=>!m.phone&&!m.telegram));
+  pass('Employee and account are created together; a cleaner sees only their own card');
+  cur=await data(owner);const [{roles}]=await check('/api/team',200,{cookie:owner});
+  const all=JSON.parse(JSON.stringify(roles));Object.assign(all[1].perms,{teamView:true,teamEdit:true});await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:all}});
+  await check('/api/team/role',200,post({name:'halyna',role:'master'},owner));
+  for(const edit of [d=>d.staff.at(-1).left=C.dateKey(),d=>d.staff.push({...d.staff[0],id:'no-account'})]){const v=await data(hc),x=JSON.parse(JSON.stringify(v.data));edit(x);await check('/api/data',403,put(hc,v.rev,x))}
+  await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
+  cur=await data(owner);const bye=JSON.parse(JSON.stringify(cur.data));bye.staff.find(m=>m.id==='hired').left=C.dateKey();
+  await check('/api/data',200,put(owner,cur.rev,bye));
+  await check('/api/data',401,{cookie:hc});await check('/api/login',401,post({name:'halyna',password:pw}));
+  assert((await data(owner)).data.staff.some(m=>m.id==='hired'&&m.left));
+  assert.equal(C.staffShift(bye,'hired',C.add(C.dateKey(),7)),null);
+  pass('Dismissal closes the account and keeps the card; only the owner adds or dismisses');}
  const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
  const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
  await check('/api/password',401,post({current:assistantPassword,password:newPassword}));

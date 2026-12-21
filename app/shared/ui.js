@@ -4,7 +4,7 @@ function rangeEditor(i,label,r,pauses){
  const time=(caption,name,value)=>'<label class="time"><span>'+caption+'</span>'+input(name+i,'time',value)+'</label>';
  return '<div class="edit-row'+(pauses?'':' simple')+'"><strong class="day">'+label+'</strong><label class="works"><input type="checkbox" name="on'+i+'" '+(r?'checked':'')+'> Працює</label>'+time('Початок','from',C.time(r?.from??540))+time('Кінець','to',C.time(r?.to??1080))+(pauses?time('Перерва з','pauseFrom',r?.pause?C.time(r.pause.from):'')+time('Перерва до','pauseTo',r?.pause?C.time(r.pause.to):''):'')+'</div>';
 }
-function saveButton(){return '<div class="error" role="alert"></div><div class="form-actions"><button class="btn primary">Зберегти</button></div>'}
+function saveButton(cls='primary'){return '<div class="error" role="alert"></div><div class="form-actions"><button class="btn '+cls+'">Зберегти</button></div>'}
 function scheduleNote(type){if(type==='book')return 'Запис збережено.';const n=['hours','shifts','override'].includes(type)?C.impacted(S).length:0;return n?'Збережено. Є конфлікти з записами: '+n+'. Їх видно в календарі й у «Команді».':'Зміни збережено.'}
 function conflictBanner(){const n=C.impacted(S).length;return n?'<div class="notice conflict-note" role="alert"><span><strong>'+n+' '+(n===1?'запис не збігається':'записів не збігаються')+' з графіком.</strong> Зв’яжіться з клієнтами й перенесіть їх вручну.</span>'+b('Показати конфлікти','show-conflicts','','tiny')+'</div>':''}
 function conflictList(){

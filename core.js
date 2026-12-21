@@ -22,7 +22,7 @@ const active=a=>a.status==='booked'||a.status==='confirmed';
 const occupies=a=>active(a)||a.status==='done';
 const row=(from,to,pause=null)=>({from,to,pause});
 const staffShift=(s,staffId,d)=>{
- const v=s.staff.find(x=>x.id===staffId);if(!v)return null;
+ const v=s.staff.find(x=>x.id===staffId);if(!v||v.left&&d>v.left)return null;
  return Object.hasOwn(v.overrides,d)?v.overrides[d]:v.week[day(d)];
 };
 const venue=(s,d)=>s.hours[day(d)];
@@ -47,6 +47,16 @@ const loadFor=(s,m,d)=>{
  const used=s.bookings.filter(x=>x.staffId===m&&x.date===d&&occupies(x)).reduce((n,a)=>n+seg.reduce((q,w)=>q+Math.max(0,Math.min(w.to,a.start+a.duration)-Math.max(w.from,a.start)),0),0);
  return {cap,used,percent:cap?Math.round(used*100/cap):null};
 };
+// Нові місця записів перевіряються разом, тому обмін не впирається в самого себе.
+const moveProblem=(s,list)=>{
+ const next={...s,bookings:s.bookings.map(b=>list.find(x=>x.id===b.id)||b)};
+ for(const a of list){
+  const old=s.bookings.find(b=>b.id===a.id);if(!old||!active(old))return 'Переносити можна лише заплановані записи.';
+  if(old.staffId!==a.staffId&&!s.services.find(v=>v.id===a.serviceId)?.staffIds.includes(a.staffId))return 'Майстер не виконує цю послугу.';
+  const p=slotProblem(next,a);if(p)return p;
+ }
+ return '';
+};
 const free=(s,m,d,length)=>segments(s,m,d).flatMap(w=>{const out=[];for(let n=Math.ceil(w.from/15)*15;n+length<=w.to;n+=15)if(!slotProblem(s,{staffId:m,date:d,start:n,duration:length}))out.push(n);return out});
 const impacted=(s,now=dateKey())=>s.bookings.filter(a=>active(a)&&a.date>=now&&slotProblem(s,a,false));
 const reason=(s,a)=>{if(!venue(s,a.date))return 'Салон у цей день зачинено.';if(!staffShift(s,a.staffId,a.date))return 'Співробітник у цей день не працює.';return slotProblem(s,a,false)};
@@ -62,7 +72,7 @@ const conflicts=(s,now=dateKey())=>impacted(s,now).sort((x,y)=>x.date.localeComp
 const permKeys=['bookView','bookEdit','bookCancel','bookOwn','clientView','clientEdit','teamView','teamEdit','serviceView','serviceEdit','economy'];
 const permNeeds={bookEdit:'bookView',bookCancel:'bookView',clientEdit:'clientView',teamEdit:'teamView',serviceEdit:'serviceView'};
 const role=(id,name,on)=>({id,name,perms:Object.fromEntries(permKeys.map(k=>[k,on.includes(k)]))});
-const defaultRoles=()=>[role('admin','Адміністратор',['bookView','bookEdit','bookCancel','clientView','clientEdit']),role('master','Майстер',['bookView','bookOwn'])];
+const defaultRoles=()=>[role('admin','Адміністратор',['bookView','bookEdit','bookCancel','clientView','clientEdit']),role('master','Майстер',['bookView','bookOwn']),role('cleaner','Прибиральник',[])];
 const validRoles=l=>Array.isArray(l)&&l.length<=30&&['admin','master'].every(id=>l.some(r=>r?.id===id))&&new Set(l.map(r=>r?.id)).size===l.length&&new Set(l.map(r=>String(r?.name).trim().toLowerCase())).size===l.length&&l.every(r=>r&&/^[\w-]{1,100}$/.test(r.id)&&r.id!=='owner'&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=40&&r.name.trim().toLowerCase()!=='власник'&&r.perms&&Object.keys(r.perms).every(k=>permKeys.includes(k))&&permKeys.every(k=>typeof r.perms[k]==='boolean')&&Object.entries(permNeeds).every(([k,v])=>!r.perms[k]||r.perms[v]));
 const empty=()=>({version:1,demo:false,shift:defaultShift(),hours:Array.from({length:7},(_,i)=>i<6?row(540,1140):null),staff:[],clients:[],services:[],bookings:[],expenses:[]});
 const money=n=>Math.round(n*100)/100;
@@ -77,7 +87,7 @@ const econ=(s,m,now=dateKey())=>{
  const inMonth=s.bookings.filter(a=>a.date.startsWith(m));
  const done=inMonth.filter(a=>a.status==='done');
  const pending=inMonth.filter(a=>active(a)&&a.date<now).length;
- const staff=s.staff.map(v=>{
+ const staff=s.staff.filter(v=>!v.left||monthOf(v.left)>=m||done.some(a=>a.staffId===v.id)).map(v=>{
   const minutes=days.reduce((n,d)=>n+workMinutes(s,v,d),0);
   const rate=v.rate||0,percent=v.percent||0,by=new Map();
   const mine=done.filter(a=>a.staffId===v.id);
@@ -99,6 +109,7 @@ const sample=(d=dateKey())=>{
  const s=empty();s.demo=true;if(!s.hours[day(d)])s.hours[day(d)]=row(540,1140);
  const week=(from,to,pause,off)=>Array.from({length:7},(_,i)=>off.includes(i)?null:row(from,to,pause));
  s.staff=[{id:'ma',name:'Марія Левчук',color:'#276958',week:week(540,1080,row(780,840),[5,6]),overrides:{}},{id:'ol',name:'Олена Бойко',color:'#7d56a5',week:week(600,1140,row(840,900),[0,6]),overrides:{}},{id:'iv',name:'Іван Савчук',color:'#a75538',week:week(660,1140,row(900,960),[0,1]),overrides:{}},{id:'ad',name:'Софія Мельник',role:'admin',color:'#2f6f9f',week:week(540,1080,row(780,840),[5,6]),overrides:{}},{id:'cl',name:'Галина Ткач',role:'cleaner',color:'#8a7a2f',week:week(1080,1200,null,[5,6]),overrides:{}}];
+ s.staff.forEach((m,i)=>m.phone='000 000 01 0'+i);
  for(const m of s.staff)if(bookable(m)&&!m.week[day(d)])m.overrides[d]={...m.week.find(Boolean)};
  s.services=[{id:'classic',name:'Класичний масаж',duration:60,price:950,staffIds:['ma','ol','iv']},{id:'back',name:'Масаж спини',duration:45,price:700,staffIds:['ma','iv']},{id:'relax',name:'Релакс-масаж',duration:90,price:1350,staffIds:['ol','ma']}];
  s.clients=[{id:'n1',name:'Анна К.',phone:'000 000 00 01'},{id:'n2',name:'Олег М.',phone:'000 000 00 02'},{id:'n3',name:'Ірина С.',phone:'000 000 00 03'},{id:'n4',name:'Тетяна П.',phone:'000 000 00 04'}];
@@ -123,7 +134,7 @@ const valid=s=>{
  for(const k of ['staff','clients','services','bookings']){const l=s[k];if(!Array.isArray(l)||l.length>20000||!l.every(x=>isObj(x)&&str(x.id,100))||new Set(l.map(x=>x.id)).size!==l.length)return false}
  const has=(l,id)=>l.some(x=>x.id===id);
  if(s.shift!==undefined&&!(isObj(s.shift)&&Array.isArray(s.shift.days)&&s.shift.days.length===7&&s.shift.days.every(x=>typeof x==='boolean')&&shiftOK(row(s.shift.from,s.shift.to,s.shift.pause))))return false;
- if(!s.staff.every(x=>(x.role===undefined||Object.hasOwn(roles,x.role))&&str(x.name)&&/^#[\da-f]{6}$/i.test(x.color)&&Array.isArray(x.week)&&x.week.length===7&&x.week.every(shiftOK)&&isObj(x.overrides)&&Object.entries(x.overrides).every(([d,v])=>dateOK(d)&&shiftOK(v))&&(x.rate===undefined||Number.isFinite(x.rate)&&x.rate>=0&&x.rate<=1000000)&&(x.percent===undefined||Number.isFinite(x.percent)&&x.percent>=0&&x.percent<=100)))return false;
+ if(!s.staff.every(x=>(x.role===undefined||Object.hasOwn(roles,x.role))&&str(x.name)&&/^#[\da-f]{6}$/i.test(x.color)&&Array.isArray(x.week)&&x.week.length===7&&x.week.every(shiftOK)&&isObj(x.overrides)&&Object.entries(x.overrides).every(([d,v])=>dateOK(d)&&shiftOK(v))&&(x.rate===undefined||Number.isFinite(x.rate)&&x.rate>=0&&x.rate<=1000000)&&(x.percent===undefined||Number.isFinite(x.percent)&&x.percent>=0&&x.percent<=100)&&[x.phone,x.telegram].every(v=>v===undefined||typeof v==='string'&&v.length<=40)&&(x.left===undefined||dateOK(x.left))))return false;
  const logins=s.staff.filter(x=>x.login!==undefined);
  if(!logins.every(x=>typeof x.login==='string'&&/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(x.login))||new Set(logins.map(x=>x.login)).size!==logins.length)return false;
  if(s.expenses!==undefined&&!(Array.isArray(s.expenses)&&s.expenses.length<=20000&&new Set(s.expenses.map(x=>x?.id)).size===s.expenses.length&&s.expenses.every(x=>isObj(x)&&str(x.id,100)&&dateOK(x.date)&&str(x.category,60)&&Number.isFinite(x.amount)&&x.amount>0&&x.amount<=1e9&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200))))return false;
@@ -131,7 +142,7 @@ const valid=s=>{
  if(!s.services.every(x=>str(x.name)&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&Number.isFinite(x.price)&&x.price>=0&&Array.isArray(x.staffIds)&&x.staffIds.every(y=>has(s.staff,y))))return false;
  return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0);
 };
-return {DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,slotProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories};
+return {DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

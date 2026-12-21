@@ -39,14 +39,30 @@ const records=await evaluate('('+ (async function(){
  set('start','18:30');submit();ok(Q('dialog .error').textContent.includes('салону'),'Closing-hour intersection rejected');
  set('start','17:30');submit();ok(Q('dialog .error').textContent.includes('зміну'),'Shift end intersection rejected');
  click('close');click('edit-book',visit.id);ok(!Q('#dialog form')&&Q('#dialog').textContent.includes('QA Клієнт')&&Q('#dialog [data-act=cancel-book]'),'Click on a booking opens a read-only view');click('change-book',visit.id);set('start','09:00');submit();ok(!Q('#dialog').open,'Editing does not conflict with same booking');
+ {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='cancelled','Cancel button in the booking view works without a server');save(before);render()}
  click('edit-book',visit.id);click('change-book',visit.id);set('start','15:00');submit();ok(S.bookings.find(x=>x.id===visit.id).start===900,'Reschedule updates existing booking');
  click('edit-book',visit.id);click('change-book',visit.id);set('status','cancelled');submit();ok(!C.slotProblem(S,{date,staffId:'ma',start:900,duration:60})&&Q('.badge.cancelled'),'Cancelled visit frees slot and remains in history');
- await nav('staff');const f=Q('[data-form=override]');f.elements.on0.checked=false;f.requestSubmit();await wait();await wait();await wait();
+ {const before=clone(S),at=id=>S.bookings.find(x=>x.id===id).start,start=id=>{click('edit-book',id);click('move-start',id)};
+ start('a0');click('slot','ma|840');ok(at('a0')===600&&Q('#dialog [data-act=move-save]'),'Move waits for confirmation');click('move-stop');ok(at('a0')===600&&!Q('.move-bar'),'Cancelled move changes nothing');
+ start('a0');click('slot','ma|840');click('move-save');await wait();ok(at('a0')===840,'Booking moves to a free time');save(clone(before));render();
+ start('a0');click('edit-book','a1');click('move-swap');click('move-save');await wait();ok(at('a0')===690&&at('a1')===600,'Occupied time: two bookings swap places');save(clone(before));render();
+ start('a0');click('edit-book','a1');click('move-other');click('slot','ma|840');ok(at('a0')===600&&at('a1')===690,'Both places are confirmed together');click('move-save');await wait();ok(at('a0')===690&&at('a1')===840,'Occupied time: the other booking moves elsewhere');save(clone(before));render();
+ const dt=new DataTransfer(),card=Q('.appt[data-id=a0]'),track=Q('.staff-track[data-m=ma]'),grid=Q('.calendar-grid'),r=track.getBoundingClientRect(),y=r.top+(840-grid.dataset.from)/grid.dataset.minutes*r.height;
+ const fire=(el,type,clientY)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt,clientY}));
+ fire(card,'dragstart',card.getBoundingClientRect().top);fire(track,'drop',y);click('move-save');await wait();ok(at('a0')===840,'Dragging a booking with the mouse moves it');
+ {const v=clone(before),srv=v.services.find(x=>x.id===v.bookings.find(x=>x.id==='a0').serviceId);srv.staffIds=srv.staffIds.filter(x=>x!=='ol');save(v);render();
+ const col=id=>Q('.staff-track[data-m='+id+']').classList,lit=()=>col('ma').contains('drop-ok')&&col('ol').contains('drop-no')&&Q('[data-col=ol]').classList.contains('drop-no'),clean=()=>!Q('.drop-ok,.drop-no');
+ ok(clean(),'No columns are marked outside a move');start('a0');ok(lit(),'Move mode lights suitable masters and dims the rest');click('move-stop');ok(clean(),'Cancelled move removes the marks');
+ const d=new DataTransfer(),ev=(type)=>Q('.appt[data-id=a0]').dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:d}));ev('dragstart');await wait();ok(lit(),'Dragging marks the columns');ev('dragend');ok(clean(),'Drag end removes the marks');save(clone(before));render();}
+ const gone=clone(before);gone.staff.find(x=>x.id==='iv').left=C.add(date,-1);gone.bookings=gone.bookings.filter(a=>a.staffId!=='iv'||a.date<date);save(gone);render();
+ ok(!Q('.staff-track[data-m=iv]')&&!Q('[name=staffFilter] [value=iv]'),'Dismissed master leaves the calendar after the last day');click('new-book');ok(!Q('dialog [name=staffId] [value=iv]'),'Dismissed master is not offered for new bookings');click('close');save(before);render();}
+ await nav('staff');Q('.name-pick[data-id=ol]').click();await new Promise(r=>setTimeout(r,200));ok(Q('.staff-item[aria-current]').dataset.id==='ol'&&Q('[data-form=shifts]').dataset.id==='ol','Name in the schedule table picks the employee');click('pick-staff','ma');await new Promise(r=>setTimeout(r,200));ok(Q('[data-form=shifts]').dataset.id==='ma','Employee chip picks the employee');
+ const f=Q('[data-form=override]');f.elements.on0.checked=false;f.requestSubmit();await wait();await wait();await wait();
  ok(C.staffShift(S,'ma',date)===null&&C.impacted(S).length>0&&!!Q('.conflicts .conflict')&&Q('.conflicts').textContent.includes('Відкрити запис'),'Schedule edit is saved and reported as a conflict, nothing is moved automatically');
  {const f2=Q('[data-form=override]');f2.elements.on0.checked=true;f2.requestSubmit();await wait();await wait();await wait();}
  ok(C.staffShift(S,'ma',date)!==null&&C.impacted(S).length===0&&!Q('.conflicts'),'Restoring the schedule clears the conflict');
  const g=Q('[data-form=override]');g.elements.from0.value='09:00';g.elements.to0.value='18:00';g.elements.pauseFrom0.value='13:00';g.elements.pauseTo0.value='14:00';g.requestSubmit();
- ok(Object.hasOwn(S.staff[0].overrides,date)&&Q('#app').textContent.includes('Є виняток'),'Date override saved separately from weekly schedule');
+ ok(Object.hasOwn(S.staff[0].overrides,date)&&Q('#app').textContent.includes('Цей день змінено'),'Date override saved separately from weekly schedule');
  click('clear-special','ma');ok(!Object.hasOwn(S.staff[0].overrides,date),'Removing date override restores weekly schedule');
  {const g2=Q('[data-form=override]');g2.elements.on0.checked=true;g2.elements.from0.value='09:00';g2.elements.to0.value='18:00';g2.elements.pauseFrom0.value='13:00';g2.elements.pauseTo0.value='14:00';g2.requestSubmit();await wait();await wait();}
  const k=Q('[data-form=staff-services]');k.querySelector('[value=relax]').checked=false;k.requestSubmit();ok(!S.services[2].staffIds.includes('ma'),'Services can be assigned from the staff card');

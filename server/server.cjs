@@ -44,7 +44,7 @@ function changes(prev,next){
  diff('clients',(v,x)=>add('clients',v+' клієнта: '+x.name));
  diff('bookings',(v,x,o)=>add('bookings',v+' запис: '+x.date+' '+Core.time(x.start)+', '+([...next.staff,...prev.staff].find(m=>m.id===x.staffId)?.name||'?')+(o&&o.status!==x.status?' ('+Core.statuses[x.status]+')':'')));
  diff('staff',(v,x,o)=>{const plain=({week,overrides,...m})=>m;
-  if(!o||!same(plain(o),plain(x)))add('staff',v+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
+  if(!o||!same(plain(o),plain(x)))add('staff',(x.left&&!o?.left?'Звільнено':v)+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
   if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name)});
  diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
  diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
@@ -70,6 +70,17 @@ const username=x=>String(x||'').trim().toLowerCase();
 const checkName=x=>/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(x);
 const longEnough=x=>typeof x==='string'&&x.length>=12&&x.length<=160;
 async function account(name,password,role){const salt=crypto.randomBytes(16).toString('hex');return {name,role,salt,hash:(await derive(password,salt,64)).toString('hex'),created:new Date().toISOString(),enabled:true}}
+async function newAccount(raw,password,role){
+ const name=username(raw);
+ if(!checkName(name)||!longEnough(password))fail(422,'Логін: 3–32 латинські символи; пароль: не менше 12 символів.');
+ if(!state.roles.some(r=>r.id===role))fail(422,'Такої ролі немає.');
+ return account(name,password,role);
+}
+// Checked after hashing, right before the commit. Disabled accounts keep their login but free their place.
+function checkFree(name){
+ if(state.users.some(x=>x.name===name))fail(409,'Цей логін уже існує.');
+ if(state.users.filter(x=>x.enabled).length>=35)fail(422,'До 35 акаунтів на один салон.');
+}
 const cookieName=tls?'__Host-salon':'salon';
 function cookie(token,age){return cookieName+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(tls?'; Secure':'')}
 function tokenFor(req){return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)||''}
@@ -99,15 +110,18 @@ async function body(req){
 }
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // What a role may not see never leaves the server. The result stays a valid database.
+// The mask depends on the stored order only, so it stays the same while the visible set changes.
+const masked=(c,i)=>({id:c.id,name:c.name,phone:'000'+String(i).padStart(7,'0')});
 function visible(data,who){
  if(who.role==='owner')return data;
  const p=permsOf(who),mine=cardOf(data,who);
  const bookings=p.economy||p.bookView&&!p.bookOwn?data.bookings:p.bookView?data.bookings.filter(a=>a.staffId===mine):[];
- const everyone=p.economy||p.teamView||p.bookView&&!p.bookOwn;
- const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{if(p.economy)return m;const {rate,percent,...rest}=m;return rest});
+ const everyone=p.economy||p.teamView||p.serviceEdit||p.bookView&&!p.bookOwn;
+ // Contacts are for those who see the team; everyone keeps their own.
+ const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram}return v});
  const ids=new Set(staff.map(m=>m.id)),used=new Set(bookings.map(a=>a.clientId));
  // Without client access only the names behind visible bookings are sent; phones are masked.
- const clients=p.clientView?data.clients:data.clients.filter(c=>used.has(c.id)).map((c,i)=>({id:c.id,name:c.name,phone:'000'+String(i).padStart(7,'0')}));
+ const clients=p.clientView?data.clients:data.clients.map(masked).filter(c=>used.has(c.id));
  const {expenses,...rest}=data;
  return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{})};
 }
@@ -115,23 +129,29 @@ function visible(data,who){
 function merge(data,who,sent){
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
  if(!['hours','shift','demo','version'].every(k=>same(seen[k],sent[k])))deny();
- const apply=(key,change)=>{
+ const apply=(key,change,unchanged=()=>false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
   if(got.size!==list.length||!seen[key].every(x=>got.has(x.id)))deny();
-  for(const x of list){const v=view.get(x.id);if(v&&same(v,x))continue;if(!v&&next.has(x.id))deny();next.set(x.id,change(x,v,next.get(x.id)))}
+  for(const x of list){const v=view.get(x.id);if(v&&same(v,x)||!v&&unchanged(x))continue;if(!v&&next.has(x.id))deny();next.set(x.id,change(x,v,next.get(x.id)))}
   return [...next.values()];
  };
- const clients=apply('clients',x=>p.clientEdit?x:deny());
+ // A browser may still hold a masked client whose booking has just moved to another one.
+ const stale=x=>!p.clientView&&data.clients.some((c,i)=>same(masked(c,i),x));
+ const clients=apply('clients',x=>p.clientEdit?x:deny(),stale);
  const bookings=apply('bookings',(x,v)=>{
   if(p.bookOwn&&(!mine||x.staffId!==mine||v&&v.staffId!==mine))deny();
   const cancel=x.status==='cancelled'&&v?.status!=='cancelled';
   if(cancel&&!p.bookCancel)deny();
   if(!(cancel&&v&&same({...v,status:x.status},x))&&!p.bookEdit)deny();
+  // Price, name and length feed revenue and pay: they come from the booking or the service, never from the browser.
+  const kept=v&&v.serviceId===x.serviceId,from=kept?v:data.services.find(y=>y.id===x.serviceId);
+  if(!from||x.price!==from.price||x.duration!==from.duration||x.serviceName!==(kept?from.serviceName:from.name))deny();
   return x;
  });
  const staff=apply('staff',(x,v,old)=>{
-  if(!p.teamEdit||x.login!==v?.login||!p.economy&&(x.rate||x.percent))deny();
+  // New cards come with an account, and dismissal closes it: both are the owner's.
+  if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||!p.economy&&(x.rate||x.percent))deny();
   if(p.economy)return x;
   const {rate,percent,...rest}=x;
   return {...rest,...(old?.rate===undefined?{}:{rate:old.rate}),...(old?.percent===undefined?{}:{percent:old.percent})};
@@ -208,16 +228,40 @@ async function route(req,res){
    failures.delete(ip);session(req,res,who);return respond(res,200,{ok:true});
   }
   if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:visible(state.data,who),user:publicUser(who)});
+  // Own pay only: the card comes from the session, never from the request.
+  if(method==='GET'&&p==='/api/pay'){
+   const month=u.searchParams.get('month'),mine=cardOf(state.data,who);
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(422,'Некоректний місяць.');
+   if(!mine)fail(404,'До акаунта не прив’язана картка працівника.');
+   return respond(res,200,{pay:Core.econ(state.data,month).staff.find(x=>x.id===mine)||null});
+  }
   if(method==='PUT'&&p==='/api/data'){
    const b=await body(req);
+   let person;
+   if(b.account!==undefined){
+    if(who.role!=='owner')fail(403,'Доступно лише власнику.');
+    person=await newAccount(b.account?.name,b.account?.password,b.account?.role);
+   }
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(b.rev!==state.rev)fail(409,'Інший працівник уже змінив дані. Оновлено базу; перевірте та збережіть ще раз.');
    if(!b.data||typeof b.data!=='object')fail(422,'Некоректні дані календаря.');
    let next=b.data;
    if(who.role!=='owner')next=merge(state.data,who,b.data);
    checkCalendar(next,state.data);
-   if(same(state.data,next))return respond(res,200,{rev:state.rev});
-   commit({...state,rev:state.rev+1,data:next},who.name,'calendar-update',changes(state.data,next));
+   const items=changes(state.data,next);
+   let users=state.users;
+   if(person){
+    const had=new Set(state.data.staff.map(m=>m.id));
+    if(!next.staff.some(m=>!had.has(m.id)&&m.login===person.name))fail(422,'Акаунт створюється разом з новою карткою працівника.');
+    checkFree(person.name);users=[...users,person];items.push({type:'accounts',text:'Створено акаунт: '+person.name});
+   }
+   const gone=new Set(next.staff.filter(m=>m.left&&m.login).map(m=>m.login));
+   const closed=users.filter(u=>u.enabled&&u.role!=='owner'&&gone.has(u.name)).map(u=>u.name);
+   users=users.map(u=>closed.includes(u.name)?{...u,enabled:false}:u);
+   items.push(...closed.map(n=>({type:'accounts',text:'Відключено акаунт: '+n})));
+   if(!person&&!closed.length&&same(state.data,next))return respond(res,200,{rev:state.rev});
+   commit({...state,rev:state.rev+1,data:next,users},who.name,'calendar-update',items);
+   for(const [key,v] of sessions)if(closed.includes(v.name))sessions.delete(key);
    return respond(res,200,{rev:state.rev});
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');
@@ -240,14 +284,9 @@ async function route(req,res){
    return respond(res,200,{ok:true});
   }
   if(method==='POST'&&p==='/api/team'){
-   const b=await body(req),name=username(b.name);
-   if(!checkName(name)||!longEnough(b.password))fail(422,'Логін: 3–32 латинські символи; пароль: не менше 12 символів.');
-   const role=b.role||'admin';
-   if(!state.roles.some(r=>r.id===role))fail(422,'Такої ролі немає.');
-   const person=await account(name,b.password,role);
+   const b=await body(req),person=await newAccount(b.name,b.password,b.role||'admin'),name=person.name;
    if(!userFor(req))fail(401,'Потрібно увійти.');
-   if(state.users.some(x=>x.name===name))fail(409,'Цей логін уже існує.');
-   if(state.users.length>=35)fail(422,'До 35 акаунтів на один салон.');
+   checkFree(name);
    commit({...state,users:[...state.users,person]},who.name,'team-account-created',[{type:'accounts',text:'Створено акаунт: '+name}]);return respond(res,201,{ok:true});
   }
   if(method==='POST'&&p==='/api/team/disable'){
