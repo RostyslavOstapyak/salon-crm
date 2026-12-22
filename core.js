@@ -106,6 +106,11 @@ const defaultRoles=()=>[role('admin','Адміністратор',['bookView','b
 const validRoles=l=>Array.isArray(l)&&l.length<=30&&['admin','master'].every(id=>l.some(r=>r?.id===id))&&new Set(l.map(r=>r?.id)).size===l.length&&new Set(l.map(r=>String(r?.name).trim().toLowerCase())).size===l.length&&l.every(r=>r&&/^[\w-]{1,100}$/.test(r.id)&&r.id!=='owner'&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=40&&r.name.trim().toLowerCase()!=='власник'&&r.perms&&Object.keys(r.perms).every(k=>permKeys.includes(k))&&permKeys.every(k=>typeof r.perms[k]==='boolean')&&Object.entries(permNeeds).every(([k,v])=>!r.perms[k]||r.perms[v]));
 const empty=()=>({version:1,demo:false,shift:defaultShift(),hours:Array.from({length:7},(_,i)=>i<6?row(540,1140):null),staff:[],clients:[],services:[],bookings:[],expenses:[]});
 const money=n=>Math.round(n*100)/100;
+// Ціна запису лишається за прайсом; у виторг і зарплату йде сума після знижки.
+const payMethods={cash:'Готівка',card:'Картка',cert:'Сертифікат'};
+const discountOf=a=>{const d=a.discount;return d?money(d.type==='pct'?a.price*d.value/100:d.value):0};
+const due=a=>money(a.price-discountOf(a));
+const discountOK=a=>(a.pay===undefined||Object.hasOwn(payMethods,a.pay))&&(a.discount===undefined||['sum','pct'].includes(a.discount?.type)&&Number.isFinite(a.discount.value)&&a.discount.value>0&&(a.discount.type!=='pct'||a.discount.value<=100)&&discountOf(a)<=a.price);
 const monthOf=k=>k.slice(0,7);
 const monthShift=(m,n)=>{const d=new Date(Number(m.slice(0,4)),Number(m.slice(5))-1+n,1,12);return dateKey(d).slice(0,7)};
 const monthDays=m=>{const out=[];for(let d=m+'-01';d.startsWith(m);d=add(d,1))out.push(d);return out};
@@ -137,21 +142,21 @@ const econ=(s,m,now=dateKey(),cap='9999')=>{
   let minutes=0,paid=0,earned=0;const rates=new Set(),percents=new Set(),by=new Map();
   for(const d of days){const w=workMinutes(s,v,d);if(!w)continue;const r=payAt(v,d).rate||0;minutes+=w;paid+=w*r;rates.add(r)}
   const mine=done.filter(a=>a.staffId===v.id);
-  for(const a of mine){const p=payAt(v,a.date).percent||0,r=by.get(a.serviceName)||{name:a.serviceName,count:0,sum:0,share:0};percents.add(p);earned+=a.price*p;r.count++;r.sum=money(r.sum+a.price);r.share+=a.price*p/100;by.set(a.serviceName,r)}
+  for(const a of mine){const p=payAt(v,a.date).percent||0,r=by.get(a.serviceName)||{name:a.serviceName,count:0,sum:0,share:0};percents.add(p);earned+=due(a)*p;r.count++;r.sum=money(r.sum+due(a));r.share+=due(a)*p/100;by.set(a.serviceName,r)}
   const services=[...by.values()].map(r=>({...r,share:money(r.share)})).sort((a,b)=>b.sum-a.sum);
   const last=days.at(-1)||m+'-01';
   const rate=rates.size?[...rates][0]:payAt(v,last).rate||0,percent=percents.size?[...percents][0]:payAt(v,last).percent||0;
-  const revenue=money(mine.reduce((n,a)=>n+a.price,0)),base=money(paid/60),share=money(earned/100);
+  const revenue=money(mine.reduce((n,a)=>n+due(a),0)),base=money(paid/60),share=money(earned/100);
   const sh=shiftOf(s),norm=days.reduce((n,d)=>n+(sh.days[day(d)]?shiftMinutes(sh):0),0);
   const busy=mine.reduce((n,a)=>n+a.duration,0);
   return {id:v.id,name:v.name,role:v.role||'master',paid:(s.payouts||[]).some(p=>p.staffId===v.id&&p.month===m),norm,color:v.color,minutes,rate,percent,rateMixed:rates.size>1,percentMixed:percents.size>1,count:mine.length,revenue,base,share,pay:money(base+share),services,busy,load:minutes?Math.min(100,Math.round(busy*100/minutes)):null,avg:mine.length?money(revenue/mine.length):0,perHour:minutes?money(revenue/(minutes/60)):0};
  });
- const by=new Map();for(const a of done){const r=by.get(a.serviceName)||{name:a.serviceName,count:0,sum:0};r.count++;r.sum=money(r.sum+a.price);by.set(a.serviceName,r)}
+ const by=new Map();for(const a of done){const r=by.get(a.serviceName)||{name:a.serviceName,count:0,sum:0};r.count++;r.sum=money(r.sum+due(a));by.set(a.serviceName,r)}
  const services=[...by.values()].sort((a,b)=>b.count-a.count||b.sum-a.sum);
  const again=x=>({...x,date:m+'-'+String(Math.min(Number(x.date.slice(8)),monthDays(m).length)).padStart(2,'0'),again:true});
  const expenses=(s.expenses||[]).flatMap(x=>x.date.startsWith(m)?[x]:x.repeat&&x.date<m?[again(x)]:[]).filter(x=>x.date<=cap).sort((a,b)=>b.date.localeCompare(a.date));
  const cat=new Map();for(const x of expenses)cat.set(x.category,money((cat.get(x.category)||0)+x.amount));
- const revenue=money(done.reduce((n,a)=>n+a.price,0)),salaries=money(staff.reduce((n,x)=>n+x.pay,0)),spent=money(expenses.reduce((n,x)=>n+x.amount,0));
+ const revenue=money(done.reduce((n,a)=>n+due(a),0)),salaries=money(staff.reduce((n,x)=>n+x.pay,0)),spent=money(expenses.reduce((n,x)=>n+x.amount,0));
  return {staff,services,expenses,categories:[...cat].map(([name,sum])=>({name,sum})).sort((a,b)=>b.sum-a.sum),pending,count:done.length,revenue,salaries,spent,profit:money(revenue-salaries-spent)};
 };
 const sample=(d=dateKey())=>{
@@ -210,7 +215,7 @@ const valid=s=>{
  if(!certOK(s.certificates,isObj,str)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
  if(s.cardFields!==undefined&&!(Array.isArray(s.cardFields)&&new Set(s.cardFields).size===s.cardFields.length&&s.cardFields.every(k=>Object.hasOwn(cardKeys,k))))return false;
  if(!s.services.every(x=>str(x.name)&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&Number.isFinite(x.price)&&x.price>=0&&Array.isArray(x.staffIds)&&x.staffIds.every(y=>has(s.staff,y))))return false;
- return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200));
+ return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0&&discountOK(x)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200));
 };
 // Що показувати на картці запису в календарі: ім'я клієнта й майстра є завжди.
 const cardKeys={phone:'Телефон',service:'Послуга',price:'Ціна',status:'Статус',note:'Нотатка'};
@@ -222,7 +227,7 @@ const fill=(text,name)=>text.replace(/\{ім['’]я\}/gi,String(name).trim().sp
 // SMS: кирилиця — 70 символів (67 у частині), латиниця — 160 (153). Рахуємо за найдовшою підстановкою імені.
 const smsInfo=(text,names)=>{const parts=t=>{if(!t)return 0;const u=/[^\x00-\x7f]/.test(t),one=u?70:160,many=u?67:153;return t.length<=one?1:Math.ceil(t.length/many)};return {chars:text.length,parts:Math.max(...(names.length?names:['']).map(n=>parts(fill(text,n))))}};
 const plural=(n,[one,few,many])=>{const m=Math.abs(n)%100,d=m%10;return n+' '+(m>10&&m<20?many:d===1?one:d>1&&d<5?few:many)};
-return {clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
+return {clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,payMethods,discountOf,due,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

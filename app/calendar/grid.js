@@ -3,7 +3,7 @@
 // Що показати на картці, вирішує власник; телефон і ціну бачать лише ті, хто має до них доступ.
 const cardExtra=a=>{const on=C.cardFieldsOf(S),c=find(S.clients,a.clientId),o=[];
  if(on.includes('service'))o.push(a.serviceName);
- if(on.includes('price')&&(can('serviceView')||can('economy')))o.push(fmt(a.price));
+ if(on.includes('price')&&(can('serviceView')||can('economy')))o.push(fmt(C.due(a)));
  if(on.includes('phone')&&can('clientView')&&c?.phone)o.push(C.telShow(c.phone));
  if(on.includes('note')&&a.note)o.push(a.note);
  return o};
