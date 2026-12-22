@@ -41,6 +41,7 @@ const records=await evaluate('('+ (async function(){
  set('serviceId','classic');ok(Q('dialog [name=staffId]').value==='ol','Priority master is chosen after the service changes');
  set('staffId','');ok(Q('dialog [name=staffId]').value===''&&Q('#slot-hints').textContent.includes('·')&&!C.valid({...S,staff:S.staff.map(m=>m.id==='ol'?{...m,priority:0}:m)}),'Any master shows free times of everyone; bad priority is rejected');
  click('close');save(keep)}
+ {const keep=clone(S),n=clone(S);find(n.staff,'ol').hidden=true;save(n);click('new-book');ok(!Array.from(document.querySelectorAll('dialog [name=staffId] option')).some(o=>o.value==='ol'),'Hidden master is not offered in a new booking');click('close');render();ok(!document.querySelector('[data-col=ol]')&&!Array.from(document.querySelectorAll('[name=staffFilter] option')).some(o=>o.value==='ol'),'Hidden master has no column or filter item');ok(!C.valid({...S,staff:S.staff.map(m=>m.id==='ol'?{...m,hidden:false}:m)}),'Bad hidden flag is rejected');save(keep)}
  click('new-book');set('clientId','__new');set('inlineName','QA Клієнт');set('inlinePhone','099 000 56 71');set('serviceId','classic');set('staffId','ma');set('start','09:00');submit();
  const visit=S.bookings.find(x=>x.date===date&&x.start===540&&x.staffId==='ma');
  ok(visit&&S.bookings.length===originalLength+1&&!Q('#dialog').open,'Create new client and booking from calendar');
@@ -52,6 +53,9 @@ const records=await evaluate('('+ (async function(){
  set('start','17:30');submit();ok(Q('dialog .error').textContent.includes('зміну'),'Shift end intersection rejected');
  click('close');click('edit-book',visit.id);ok(!Q('#dialog form')&&Q('#dialog').textContent.includes('QA Клієнт')&&Q('#dialog [data-act=cancel-book]'),'Click on a booking opens a read-only view');click('change-book',visit.id);set('start','09:00');submit();ok(!Q('#dialog').open,'Editing does not conflict with same booking');
  {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='cancelled','Cancel button in the booking view works without a server');save(before);render()}
+ {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(Q('#toast [data-act=undo-cancel]'),'Cancel shows an undo toast');click('undo-cancel',visit.id+'|'+before.bookings.find(x=>x.id===visit.id).status);await wait();ok(S.bookings.find(x=>x.id===visit.id).status===before.bookings.find(x=>x.id===visit.id).status,'Undo restores the status');save(before);render()}
+ {const n=clone(S);n.clients.push({id:'nn',name:'',phone:'099 777 00 11'});ok(C.valid(n),'Client without a name but with a phone is valid');n.clients[n.clients.length-1].phone='';ok(!C.valid(n),'Client without name and phone is invalid');n.clients[n.clients.length-1].name='Лише ім’я';n.clients.push({id:'n2x',name:'Ще одне',phone:''});ok(C.valid(n),'Clients with a name only are valid and not duplicates')}
+{const before=clone(S);save(Object.assign(clone(S),{bookings:S.bookings.map(x=>x.id===visit.id?{...x,status:'booked'}:x)}));render();click('edit-book',visit.id);ok(Q('#dialog [data-act=set-status][data-id="'+visit.id+'|confirmed"]')&&Q('#dialog [data-act=set-status][data-id="'+visit.id+'|noshow"]'),'Booked view offers quick statuses');click('set-status',visit.id+'|confirmed');await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='confirmed'&&!Q('#dialog').open,'Quick status confirms in one tap');click('edit-book',visit.id);ok(!Q('#dialog [data-id$="|confirmed"]')&&Q('#dialog [data-id$="|done"]'),'Confirmed view hides Confirm');click('set-status',visit.id+'|done');await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='done','Quick status marks done');click('edit-book',visit.id);ok(!Q('#dialog [data-act=set-status]'),'Done view has no quick statuses');save(before);render()}
  click('edit-book',visit.id);click('change-book',visit.id);set('start','15:00');submit();ok(S.bookings.find(x=>x.id===visit.id).start===900,'Reschedule updates existing booking');
  click('edit-book',visit.id);click('change-book',visit.id);set('status','cancelled');submit();ok(!C.slotProblem(S,{date,staffId:'ma',start:900,duration:60})&&Q('.badge.cancelled'),'Cancelled visit frees slot and remains in history');
  {const before=clone(S),at=id=>S.bookings.find(x=>x.id===id).start,start=id=>{click('edit-book',id);click('move-start',id)};
@@ -83,16 +87,30 @@ const records=await evaluate('('+ (async function(){
  ok(S.staff[0].weekHistory.length===1&&pay()===was,'Changing the weekly schedule keeps last month salaries');
  await nav('settings');const h=Q('[data-form=hours]');for(let i=0;i<7;i++)h.elements['on'+i].checked=false;h.requestSubmit();await wait();await wait();
  ok(S.hoursHistory.length===1&&C.valid(S)&&pay()===was,'Changing salon hours keeps last month salaries');save(before);await nav('staff');render();}
+ ok(Q('.tab[aria-selected=true]').dataset.id==='sched'&&Q('.staff-card .staff-title h2').textContent.includes(S.staff[0].name)&&Q('tr.sel .mark').textContent==='▶'&&!Q('[data-form=staff-services]'),'Staff card opens on the schedule tab, row and panel title match');click('staff-tab','pay');ok(Q('.staff-card').textContent.includes('грн за годину')&&!Q('[data-form=shifts]'),'Pay tab shows rate and percent');click('staff-tab','svc');
  const k=Q('[data-form=staff-services]');k.querySelector('[value=relax]').checked=false;k.requestSubmit();ok(!S.services[2].staffIds.includes('ma'),'Services can be assigned from the staff card');
- const k2=Q('[data-form=staff-services]');k2.querySelector('[value=relax]').checked=true;k2.requestSubmit();
+ const k2=Q('[data-form=staff-services]');k2.querySelector('[value=relax]').checked=true;k2.requestSubmit();click('staff-tab','sched');ok(!!Q('[data-form=override]')&&!Q('[data-form=staff-services]'),'Schedule tab returns to shifts');
  {const before=clone(S),prev=C.monthShift(today().slice(0,7),-1),pay=()=>JSON.stringify(C.econ(S,prev).staff.map(x=>[x.id,x.base,x.share,x.pay])),was=pay();
  click('edit-staff','ma');set('rate','500');set('percent','10');submit();await wait();
  ok(S.staff[0].rate===500&&pay()===was,'Changing rate and percent keeps last month salaries');
- await nav('economy');ok(Q('.eco-row[data-id=ma]').textContent.includes('120'),'Last month still shows the old rate');await nav('staff');save(before);render();}
+ await nav('economy');ecoMonth=prev;render();ok(Q('.eco-row[data-id=ma]').textContent.includes('120'),'Last month still shows the old rate');ecoMonth=today().slice(0,7);await nav('staff');save(before);render();}
  await nav('clients');const q=Q('[name=search]');q.value='0990005671';q.dispatchEvent(new Event('input',{bubbles:true}));ok(Q('#client-list').textContent.includes('QA Клієнт')&&!Q('#client-list').textContent.includes('Анна'),'Phone search normalizes digits');
  click('client-card',visit.clientId);ok(Q('dialog').textContent.includes('Скасовано'),'Client card shows cancelled visit');ok(Q('dialog').textContent.includes('Наступний візит')&&Q('dialog').textContent.includes('Останній візит')&&Q('dialog [data-act=client-book]'),'Client card has visits summary and book button');click('client-book',visit.clientId);ok(Q('dialog [name=clientId]').value===visit.clientId,'Book button preselects client');
  click('close');click('new-client');set('name','Дубль');set('phone','+38 (099) 000-56-71');submit();ok(Q('dialog .error').textContent.includes('вже є'),'Duplicate customer phone rejected');
- click('close');await nav('services');
+ click('close');
+ {const w=()=>new Promise(r=>setTimeout(r,60)),id=visit.clientId,n0=S.bookings.filter(x=>x.clientId===id&&x.status!=='cancelled').length;window.confirm=()=>true;
+  ok(Q('#client-list [data-id="'+id+'"] .sub').textContent.includes('Візитів: '+n0)&&n0<S.bookings.filter(x=>x.clientId===id).length,'Client visit count skips cancelled');
+  click('client-card',id);ok(Q('dialog .client-stats').textContent.includes('Візитів'+n0)&&!Q('dialog [data-act=delete-client]'),'Card shows visits and no delete while bookings exist');
+  click('archive-client',id);await w();ok(S.clients.find(x=>x.id===id).archived&&!Q('#client-list [data-id="'+id+'"]'),'Archived client leaves the list');
+  const type_=v=>{const x=Q('[name=search]');x.value=v;x.dispatchEvent(new Event('input',{bubbles:true}))};type_('QA Клієнт');ok(!Q('#client-list [data-id="'+id+'"]'),'Archived client is not found by search');type_('');
+  bookingDialog();{const x=Q('dialog [name=clientSearch]');x.value='QA Клієнт';x.dispatchEvent(new Event('input',{bubbles:true}));ok(!Q('#client-found [data-id="'+id+'"]'),'Archived client is not offered in new booking');}click('close');
+  const f=Q('[name=archView]');f.value='1';f.dispatchEvent(new Event('input',{bubbles:true}));ok(Q('#client-list [data-id="'+id+'"]'),'Archive filter shows archived client');
+  click('client-card',id);ok(S.bookings.some(x=>x.clientId===id)&&Q('dialog').textContent.includes('Історія візитів'),'History survives archiving');click('archive-client',id);await w();ok(!S.clients.find(x=>x.id===id).archived,'Client restored from archive');
+  {const g=Q('[name=archView]');g.value='';g.dispatchEvent(new Event('input',{bubbles:true}))}
+  click('new-client');set('name','Без записів');set('phone','099 111 22 33');submit();await w();const e=S.clients.find(x=>x.name==='Без записів');
+  click('client-card',e.id);click('delete-client',e.id);await w();ok(!S.clients.some(x=>x.id===e.id),'Client without bookings deleted for good');
+  ok(!C.valid({...clone(S),clients:S.clients.map(x=>x.id===id?{...x,archived:false}:x)}),'Core rejects non-true archived flag');}
+ await nav('services');
  {const s=Q('[name=service-search]');s.value='немає такої';s.dispatchEvent(new Event('input',{bubbles:true}));ok(!Q('#service-list tbody')&&Q('#service-list').textContent.includes('не знайдено'),'Service search filters the list');s.value='';s.dispatchEvent(new Event('input',{bubbles:true}));}
  Q('[data-id=classic] .row-name').click();ok(Q('dialog [name=duration]'),'Service name button opens editing from the keyboard');click('close');click('edit-service','classic');set('duration','75');submit();ok(S.services[0].duration===75&&S.bookings.find(x=>x.id===visit.id).duration===60,'Catalogue duration changes do not alter existing booking');
  const z=C.loadFor(S,'ma',date);ok(z.cap===480&&z.used===105&&z.percent===22,'Utilization excludes break/cancelled minutes and rounds correctly');
@@ -122,14 +140,29 @@ const from=await center('.cell');
 await call('Input.synthesizeScrollGesture',{x:Math.round(from.x),y:Math.round(from.y),yDistance:-150,gestureSourceType:'touch'});
 if(await evaluate("document.querySelector('#dialog').open"))throw Error('390px: swipe must not open the booking form');
 if(!await evaluate("getComputedStyle(document.querySelector('.calendar-scroll')).scrollSnapType==='x mandatory'"))throw Error('calendar columns must snap');
+if(!await evaluate("(()=>{const t=document.querySelector('.staff-track'),m=+document.querySelector('.calendar-grid').dataset.minutes;return Math.abs(t.getBoundingClientRect().height/m*60-76)<1&&document.querySelectorAll('.staff-head').length>1})()"))throw Error('390px: day grid must use 76px per hour with all masters as columns');
 await evaluate("picked=S.bookings.find(C.occupies).date;render()");const booked=await evaluate("document.querySelector('.appt').dataset.id");await tap(await center('.appt'));if(!await evaluate("document.querySelector('#dialog').open&&!document.querySelector('#dialog form')&&document.documentElement.scrollWidth<=innerWidth"))throw Error('390px: tap on a booking must open its view');await evaluate("document.querySelector('#dialog [data-act=change-book]').click()");
 if(!await evaluate("document.querySelector('#dialog').open&&document.querySelector('#dialog [name=date]').value===S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").date&&document.querySelector('#dialog [name=start]').value===C.time(S.bookings.find(x=>x.id==="+JSON.stringify(booked)+").start)"))throw Error('390px: tap on a booking must open that booking');
 await evaluate("dlg.close()");
 records.push('390px: floating button, slot tap prefill, swipe does not open the form, column snapping');
+await evaluate("location.hash='calendar';render()");
+if(!await evaluate("(()=>{const n=document.querySelector('.sidebar'),r=n.getBoundingClientRect(),v=[...n.querySelectorAll('nav>a,nav>button')].filter(x=>x.offsetParent),f=document.querySelector('.fab').getBoundingClientRect();return Math.abs(r.bottom-innerHeight)<1&&v.length>=4&&v.length<=5&&v.at(-1).classList.contains('more-btn')&&f.bottom<=r.top&&!document.querySelector('.brand').offsetParent&&document.documentElement.scrollWidth<=innerWidth})()"))throw Error('390px: bottom menu with up to 5 items, the + button above it');
+if(!await evaluate("(()=>{const b=document.querySelector('.calendar-scroll');b.scrollTop=300;const h=document.querySelector('.staff-head').getBoundingClientRect();return b.scrollTop>0&&Math.abs(h.top-b.getBoundingClientRect().top)<2})()"))throw Error('390px: master names must stay on screen while the grid scrolls');
+await evaluate("document.querySelector('.more-btn').click()");
+if(!await evaluate("!document.querySelector('#more').hidden&&document.querySelectorAll('#more a').length>0"))throw Error('390px: «Ще» must list the remaining sections');
+await evaluate("document.querySelector('#more a').click()");await delay(150);
+if(!await evaluate("document.querySelector('#more').hidden&&['services','settings'].includes(location.hash.slice(1))"))throw Error('390px: a «Ще» item opens its section and closes the menu');
+await evaluate("location.hash='economy';render()");await delay(100);
+if(!await evaluate("(()=>{const p=document.querySelector('.eco-pay .eco-row .pay'),c=document.querySelector('.eco-pay .eco-row .paid input');return !!p.offsetParent&&!!c.offsetParent&&document.documentElement.scrollWidth<=innerWidth})()"))throw Error('390px: payouts are cards with the amount and «Віддано», no horizontal scroll');
+if(!await evaluate("ecoMonth=C.monthShift(today().slice(0,7),-1);render();document.documentElement.scrollWidth<=innerWidth&&!!document.querySelector('.eco-costs td.num')?.offsetParent"))throw Error('390px: expenses are cards, no horizontal scroll');await evaluate("ecoMonth=today().slice(0,7)");
+await evaluate("scrollTo(0,400);location.hash='staff'");await delay(150);
+if(!await evaluate("scrollY===0&&[...document.querySelectorAll('.team-week tbody strong')].some(e=>/^\\d{1,2}–\\d{1,2}$/.test(e.textContent.trim()))"))throw Error('390px: a new section opens at the top; team schedule shows «9–19»');
+await evaluate("location.hash='calendar';render()");
+records.push('390px: bottom menu with «Ще», pinned master names, payout and expense cards, team hours «9–19», new section opens at the top');
 for(const [width,height] of [[390,810],[1440,900]])for(const theme of ['light','dark']){
  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
  await evaluate("document.documentElement.dataset.theme='"+theme+"';location.hash='services';for(let i=0;i<20;i++)S.staff.push({...S.staff[0],id:'ux'+i,name:'Майстер '+i});render()");
- const pinned="(()=>{const b=document.querySelector('#app .btn.pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<20&&r.right<=innerWidth&&r.left>=0&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b&&document.documentElement.scrollWidth<=innerWidth})()";
+ const pinned="(()=>{const b=document.querySelector('#app .btn.pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<(innerWidth<=640?100:20)&&r.right<=innerWidth&&r.left>=0&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b&&document.documentElement.scrollWidth<=innerWidth})()";
  await poll(()=>evaluate("!!document.querySelector('[data-act=new-service]')"));
  if(!await evaluate(pinned))throw Error(width+'px '+theme+': + Послуга must be pinned to the bottom');
  await evaluate("document.querySelector('[data-act=new-service]').click()");
@@ -162,6 +195,56 @@ for(const width of [390,1440])for(const theme of ['light','dark']){await call('E
  if(!await evaluate("dlg.textContent.includes('Алергії')"))throw Error('field in dialog');await evaluate("dlg.close();location.hash='settings'");await delay(100);
  if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': client settings overflow')}
 records.push('Owner sets client tags and fields; list shows and filters by tag (390px and 1440px, both themes)');
+// CL-04: сортування за останнім завершеним візитом і фільтр «не були понад N днів».
+await evaluate("tagFilter='';location.hash='clients'");await delay(100);
+await evaluate("(()=>{const d=n=>C.add(today(),-n);S.clients.push({id:'cl4a',name:'Яя Давно',phone:'+380 50 000 00 01'},{id:'cl4b',name:'Аа Нещодавно',phone:'+380 50 000 00 02'});S.bookings.push({id:'cl4x',clientId:'cl4a',status:'done',date:d(90),start:600,duration:30,price:1},{id:'cl4y',clientId:'cl4b',status:'done',date:d(5),start:600,duration:30,price:1},{id:'cl4z',clientId:'cl4b',status:'cancelled',date:d(100),start:600,duration:30,price:1});render()})()");
+const setInput=(name,value)=>evaluate("(()=>{const e=document.querySelector('[name="+name+"]');e.value='"+value+"';e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+await setInput('clientSort','old');
+if(!await evaluate("(t=>t.indexOf('Яя Давно')>=0&&t.indexOf('Яя Давно')<t.indexOf('Аа Нещодавно'))(document.querySelector('#client-list').textContent)"))throw Error('CL-04 sort: oldest last visit first');
+await setInput('clientSort','new');
+if(!await evaluate("(t=>t.indexOf('Аа Нещодавно')<t.indexOf('Яя Давно'))(document.querySelector('#client-list').textContent)"))throw Error('CL-04 sort: newest last visit first');
+await setInput('absent','30');
+if(!await evaluate("(t=>t.includes('Яя Давно')&&!t.includes('Аа Нещодавно')&&!t.includes('Без номера'))(document.querySelector('#client-list').textContent)"))throw Error('CL-04 filter: only clients absent over 30 days (cancelled visits do not count)');
+await setInput('absent','');await setInput('clientSort','');
+await evaluate("S.clients=S.clients.filter(x=>!x.id.startsWith('cl4'));S.bookings=S.bookings.filter(x=>!x.id.startsWith('cl4'));render()");
+records.push('Clients: sort by last completed visit and filter «not seen for N days»');
+// CL-03 етап 1: вибір клієнтів, розсилка зі збереженням, текст, лічильник, видалення.
+await evaluate("tagFilter='';location.hash='clients';S.clients.push({id:'nophone',name:'Без номера',phone:'123 45 67'});render()");await delay(100);
+for(const width of [390,1440])for(const theme of ['light','dark']){await call('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"';document.querySelector('[data-act=mail-mode]').click()");
+ if(!await evaluate("document.querySelector('[name=pick][value=nophone]').disabled&&document.querySelector('#client-list').textContent.includes('Немає повного номера')"))throw Error('client without a full number must be marked and not pickable');
+ if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': mailing mode overflow');
+ await evaluate("document.querySelector('[data-act=mail-mode]').click()")}
+await evaluate("document.querySelector('[data-act=mail-mode]').click();document.querySelector('[data-act=pick-all]').click()");
+if(!await evaluate("!document.querySelector('[data-act=mail-create]').disabled&&document.querySelector('#mail-bar strong').textContent==='Обрано: '+S.clients.filter(Core.mailable).length&&!selIds.has('nophone')"))throw Error('pick-all must select every mailable client');
+await evaluate("document.querySelector('[data-act=mail-create]').click()");
+await poll(()=>evaluate("dlg.open&&!!document.querySelector('[data-form=mailing]')&&S.mailings?.length===1"));
+if(!await evaluate("document.querySelector('#dialog [disabled]').textContent==='Відправити'&&dlg.textContent.includes('Канал розсилки не підключено')"))throw Error('send must be disabled with a reason');
+await evaluate("(()=>{const f=document.querySelector('[data-form=mailing]');f.elements.text.value='{ім’я}, знижка 10%';f.elements.text.dispatchEvent(new Event('input',{bubbles:true}))})()");
+if(!await evaluate("document.querySelector('#mail-count').textContent.includes('SMS-частин: 1')"))throw Error('counter');
+await evaluate("document.querySelector('[data-form=mailing]').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&S.mailings[0].text==='{ім’я}, знижка 10%'"));
+await evaluate("document.querySelector('[data-act=mail-tab]').click()");
+if(!await evaluate("document.querySelector('[data-act=open-mailing]')!==null"))throw Error('saved mailing must be listed');
+await evaluate("window.confirm=()=>true;document.querySelector('[data-act=open-mailing]').click();document.querySelector('[data-act=delete-mailing]').click()");
+await poll(()=>evaluate("!S.mailings.length"));
+await evaluate("S.clients=S.clients.filter(x=>x.id!=='nophone');document.querySelector('[data-act=mail-tab]').click()");
+if(!await evaluate("!Core.valid({...Core.sample(),mailings:[{id:'m',name:'x',date:'2026-01-01',text:'',clientIds:['none']}]})&&Core.smsInfo('а'.repeat(71),[]).parts===2&&Core.smsInfo('a'.repeat(160),[]).parts===1&&Core.smsInfo('{ім’я}',['Олександра Іванівна']).chars===6"))throw Error('mailing validation or sms parts');
+await evaluate("location.hash='#certificates'");await poll(()=>evaluate("!!document.querySelector('[data-act=new-cert]')"));
+await evaluate("document.querySelector('[data-act=new-cert]').click()");
+await evaluate("(()=>{const f=document.querySelector('[data-form=cert]');f.elements.amount.value='500';f.elements.name.value='Анна';f.requestSubmit()})()");
+await poll(()=>evaluate("!dlg.open&&S.certificates?.length===1&&/^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(S.certificates[0].code)"));
+await evaluate("document.querySelector('[data-act=open-cert]').click()");
+await evaluate("(()=>{const f=document.querySelector('[data-form=cert-use]');f.elements.amount.value='200';f.requestSubmit()})()");
+await poll(()=>evaluate("!dlg.open&&Core.certLeft(S.certificates[0])===300"));
+await evaluate("document.querySelector('[data-act=open-cert]').click();const q=document.querySelector('[name=amount]');q.removeAttribute('max');q.value='400';document.querySelector('[data-form=cert-use]').requestSubmit()");
+await poll(()=>evaluate("dlg.open&&document.querySelector('#dialog .error').textContent.includes('більша за залишок')"));
+await evaluate("dlg.close()");
+for(const width of [390,1440])for(const theme of ['light','dark']){await call('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"'");
+ if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': certificates overflow')}
+await evaluate("document.querySelector('[name=cert-search]').value='zzz';document.querySelector('[name=cert-search]').dispatchEvent(new Event('input',{bubbles:true}))");
+if(!await evaluate("document.querySelector('#cert-list').textContent.includes('не знайдено')&&Core.certStatus({kind:'money',amount:5,uses:[],issued:'2020-01-01',expires:'2020-02-01'})==='expired'&&Core.certStatus({kind:'service',service:'x',closed:true,issued:'2020-01-01',expires:'2099-01-01'})==='used'&&!Core.valid({...Core.sample(),certificates:[{id:'z',code:'ABC-DEF',kind:'money',amount:0,uses:[],issued:'2026-01-01',expires:'2027-01-01'}]})"))throw Error('certificate search or validation');
+records.push('CERT-01 (1–2): create with generated code, partial write-off with remainder and overflow error, search, statuses, validation (390px and 1440px, both themes)');
+records.push('CL-03: select mode, pick-all by filter, no-phone marked, mailing saved with text and counter, send disabled, delete (390px and 1440px, both themes)');
 await evaluate("location.hash='settings'");await delay(100);
 await evaluate("(()=>{const f=document.querySelector('[data-form=card-fields]');for(const x of f.querySelectorAll('[name=cf]'))x.checked=true;f.requestSubmit()})()");
 await poll(()=>evaluate("S.cardFields?.length===5"));
@@ -190,21 +273,28 @@ records.push('First-run steps lead a new owner to the first booking');
 await evaluate("location.hash='schedule'");await poll(()=>evaluate("document.querySelector('h1').textContent==='Команда'"));
 records.push('Old section address opens the new section');
 await evaluate("location.hash='economy'");await poll(()=>evaluate("document.querySelector('h1').textContent==='Економіка'&&document.querySelectorAll('.eco-row').length===1"));
-await evaluate("document.querySelector('[data-id=costs]').click()");
+
 await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form');f.elements.amount.value='500';f.requestSubmit()})()");
-await poll(()=>evaluate("S.expenses.length===1&&S.expenses[0].amount===500&&document.querySelector('.eco-kpis').textContent.includes('500 грн')"));
+await poll(()=>evaluate("S.expenses.length===1&&S.expenses[0].amount===500&&document.querySelector('.eco-hero').textContent.includes('500 грн')"));
 await evaluate("(()=>{document.querySelector('[data-act=new-expense]').click();const f=document.querySelector('dialog form'),pick=v=>[...f.querySelectorAll('[data-act=exp-cat]')].find(x=>x.dataset.id===v).click();if(f.querySelector('[data-id=Зарплата]'))throw Error('no pay category');pick('__new');f.elements.custom.value='Навчання';f.elements.amount.value='100';f.requestSubmit();document.querySelector('[data-act=new-expense]').click()})()");
 await poll(()=>evaluate("S.expenses.length===2&&S.expenses[1].category==='Навчання'&&!!document.querySelector('dialog [data-act=exp-cat][data-id=Навчання]')"));
 await evaluate("dlg.close()");
-await evaluate("document.querySelector('[data-id=pay]').click()");await poll(()=>evaluate("!!document.querySelector('.eco-row')"));
+await poll(()=>evaluate("!!document.querySelector('.eco-row')"));
 await evaluate("document.querySelector('[data-act=eco-paid]').click()");await poll(()=>evaluate("S.payouts.length===1&&S.payouts[0].month===ecoMonth&&document.querySelector('[data-act=eco-paid]').checked&&!document.querySelector('.eco-detail')"));
 await evaluate("document.querySelector('[data-act=eco-paid]').click()");await poll(()=>evaluate("S.payouts.length===0&&!document.querySelector('[data-act=eco-paid]').checked"));
 if(!await evaluate("(()=>{const e=(d,o={})=>({id:'r',date:d,category:'Оренда',amount:70,...o}),m=x=>C.econ({...S,expenses:[x]},'2026-02','2026-03-01').expenses;return C.valid({...S,expenses:[e('2026-01-05',{category:'Зарплата'})]})===false&&C.valid({...S,payouts:[{staffId:'none',month:'2026-01'}]})===false&&m(e('2026-01-31',{repeat:true}))[0]?.date==='2026-02-28'&&m(e('2026-01-31')).length===0&&m(e('2026-03-01',{repeat:true})).length===0})()"))throw Error('repeating expenses or paid mark rules');
 await evaluate("document.querySelector('.eco-row').click()");
 await poll(()=>evaluate("!!document.querySelector('.eco-detail')&&document.querySelector('.eco-toggle').getAttribute('aria-expanded')==='true'"));
+if(!await evaluate("(()=>{const b=(d,p)=>({id:d,date:d,status:'done',price:p,staffId:'ma',serviceName:'x',duration:30,clientId:'n1'}),s={...S,bookings:[b('2026-01-05',100),b('2026-01-25',900)],expenses:[]},a=C.econ(s,'2026-01','2026-01-31'),c=C.econ(s,'2026-01','2026-01-10','2026-01-10');return a.revenue===1000&&c.revenue===100&&ecoMonth===today().slice(0,7)&&!document.querySelector('.eco-tab')&&/Залишилось \\(прибуток\\) на/.test(document.querySelector('.eco-hero').textContent)&&document.querySelector('.eco-hero small').textContent.includes('ті самі дні')&&document.querySelector('[data-act=eco-svc]').getAttribute('aria-expanded')==='false'})()"))throw Error('Economy is one screen: current month, remaining profit, same-days comparison, services collapsed');
 records.push('Economy: expense is saved, totals update, a master row expands to details');
 await evaluate("location.hash='calendar'");await poll(()=>evaluate("!!document.querySelector('[data-act=view]')"));
 await evaluate("document.querySelector('[data-id=week]').click()");await poll(()=>evaluate("document.querySelectorAll('.week-grid .day-head').length===7"));
+await evaluate("document.querySelector('[data-id=agenda]').click()");await poll(()=>evaluate("!!document.querySelector('.agenda [data-act=agenda-day]')"));
+await evaluate("(()=>{const n=clone(S);n.bookings.push({...n.bookings[0],id:'agenda-t',date:C.add(today(),1),status:'booked'});save(n);document.querySelector('[data-act=agenda-day]:last-child').click()})()");
+await poll(()=>evaluate("picked===C.add(today(),1)&&!!document.querySelector('.agenda [data-act=confirm-day]')"));
+await evaluate("window.confirm=()=>true;document.querySelector('[data-act=confirm-day]').click()");
+await poll(()=>evaluate("find(S.bookings,'agenda-t').status==='confirmed'&&!document.querySelector('[data-act=confirm-day]')"));
+await evaluate("(()=>{const n=clone(S);n.bookings=n.bookings.filter(x=>x.id!=='agenda-t');save(n);render()})()");
 await evaluate("document.querySelector('[data-id=team]').click()");await poll(()=>evaluate("document.querySelectorAll('.team-week tbody tr').length>=2"));
 await evaluate("document.querySelector('.day-cell').click()");await poll(()=>evaluate("document.querySelector('h1').textContent==='Команда'&&!!document.querySelector('[data-form=override]')"));
 records.push('Calendar: week view, team schedule; a schedule cell opens that day for editing');

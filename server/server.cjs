@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),https=require('node:https'),crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const derive=promisify(crypto.scrypt);
-const Core=require('../core.js');
+const Core=require('../core.js'),Telegram=require('./telegram.cjs');
 const root=__dirname, web=path.join(root,'..'), directory=path.resolve(process.env.SALON_DATA_DIR||path.join(root,'server-data'));
 const host=process.env.SALON_HOST||'127.0.0.1',port=Number(process.env.SALON_PORT||8768);
 const tls=Boolean(process.env.SALON_TLS_CERT&&process.env.SALON_TLS_KEY);
@@ -29,7 +29,9 @@ function json(f){return JSON.parse(fs.readFileSync(f,'utf8'))}
 let state=fs.existsSync(file)?json(file):{rev:0,data:Core.empty(),users:[],audit:[]};
 if(!Number.isSafeInteger(state.rev)||!Core.valid(state.data)||!Array.isArray(state.users)||!Array.isArray(state.audit))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 state.roles??=Core.defaultRoles();
+state.telegram??=Telegram.defaults();
 for(const u of state.users)if(u.role==='reception')u.role='admin';
+for(const r of state.roles){r.perms.mailing??=false;r.perms.certView??=r.id==='admin';r.perms.certEdit??=r.id==='admin'}
 if(!Core.validRoles(state.roles))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 if(!fs.existsSync(file))atomic(file,JSON.stringify(state));
 let setupCode=!state.users.length?(fs.existsSync(setupFile)?fs.readFileSync(setupFile,'utf8').trim():crypto.randomBytes(18).toString('hex')):'';
@@ -41,11 +43,13 @@ function changes(prev,next){
  const diff=(key,fn)=>{const old=new Map((prev[key]||[]).map(x=>[x.id,x]));
   for(const x of next[key]||[]){const o=old.get(x.id);old.delete(x.id);if(!o)fn('Додано',x);else if(!same(o,x))fn('Змінено',x,o)}
   for(const x of old.values())fn('Видалено',x)};
- diff('clients',(v,x)=>add('clients',v+' клієнта: '+x.name));
+ diff('clients',(v,x)=>add('clients',v+' клієнта: '+(x.name||x.phone)));
  diff('bookings',(v,x,o)=>add('bookings',v+' запис: '+x.date+' '+Core.time(x.start)+', '+([...next.staff,...prev.staff].find(m=>m.id===x.staffId)?.name||'?')+(o&&o.status!==x.status?' ('+Core.statuses[x.status]+')':'')));
  diff('staff',(v,x,o)=>{const plain=({week,weekHistory,overrides,...m})=>m;
   if(!o||!same(plain(o),plain(x)))add('staff',(x.left&&!o?.left?'Звільнено':v)+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
   if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name)});
+ diff('mailings',(v,x)=>add('mailings',v+' розсилку: '+x.name));
+ diff('certificates',(v,x,o)=>add('certificates',v+' сертифікат: '+x.code+(x.uses?.length>(o?.uses?.length||0)?' (списання)':'')));
  diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
  diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
  if(!same(prev.payouts,next.payouts))add('expenses','Змінено позначки «Віддано» за зарплату');
@@ -121,12 +125,14 @@ function visible(data,who){
  const bookings=p.economy||p.bookView&&!p.bookOwn?data.bookings:p.bookView?data.bookings.filter(a=>a.staffId===mine):[];
  const everyone=p.economy||p.teamView||p.serviceEdit||p.bookView&&!p.bookOwn;
  // Contacts are for those who see the team; everyone keeps their own.
- const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent;delete v.payHistory}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram}return v});
+ const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent;delete v.payHistory}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram;delete v.tgChat}return v});
  const ids=new Set(staff.map(m=>m.id)),used=new Set(bookings.map(a=>a.clientId));
  // Without client access only the names behind visible bookings are sent; phones are masked.
  const clients=p.clientView?data.clients:data.clients.map(masked).filter(c=>used.has(c.id));
  const {expenses,payouts,...rest}=data;
  if(!p.clientView){delete rest.clientTags;delete rest.clientFields}
+ if(!p.mailing)delete rest.mailings;
+ if(!p.certView)delete rest.certificates;
  return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{}),...(p.economy&&payouts?{payouts}:{})};
 }
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
@@ -142,12 +148,14 @@ function merge(data,who,sent){
  };
  // A browser may still hold a masked client whose booking has just moved to another one.
  const stale=x=>!p.clientView&&data.clients.some((c,i)=>same(masked(c,i),x));
- const clients=apply('clients',x=>p.clientEdit?x:deny(),stale);
+ // Archiving and restoring are the owner's: the flag must stay as stored.
+ const clients=apply('clients',(x,v,old)=>p.clientEdit&&x.archived===old?.archived?x:deny(),stale);
  const bookings=apply('bookings',(x,v)=>{
   if(p.bookOwn&&(!mine||x.staffId!==mine||v&&v.staffId!==mine))deny();
   const cancel=x.status==='cancelled'&&v?.status!=='cancelled';
   if(cancel&&!p.bookCancel)deny();
-  if(!(cancel&&v&&same({...v,status:x.status},x))&&!p.bookEdit)deny();
+  const mark=p.bookOwn&&v&&['done','noshow'].includes(x.status)&&Core.active(v)&&same({...v,status:x.status},x);
+  if(!(cancel&&v&&same({...v,status:x.status},x))&&!mark&&!p.bookEdit)deny();
   // Price, name and length feed revenue and pay: they come from the booking or the service, never from the browser.
   const kept=v&&v.serviceId===x.serviceId,from=kept?v:data.services.find(y=>y.id===x.serviceId);
   if(!from||x.price!==from.price||x.duration!==from.duration||x.serviceName!==(kept?from.serviceName:from.name))deny();
@@ -155,7 +163,7 @@ function merge(data,who,sent){
  });
  const staff=apply('staff',(x,v,old)=>{
   // New cards come with an account, and dismissal closes it: both are the owner's.
-  if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||x.priority!==v.priority||!p.economy&&(x.rate||x.percent))deny();
+  if(!v||!p.teamEdit||x.login!==v.login||x.left!==v.left||x.priority!==v.priority||x.hidden!==v.hidden||!p.economy&&(x.rate||x.percent))deny();
   // The history of schedules and rates is written here, not taken from the browser.
   const y=Core.keepSchedule(old,x,'week');
   if(p.economy)return Core.keepRates(old,y);
@@ -169,6 +177,8 @@ function merge(data,who,sent){
  });
  const next={...data,clients,bookings,staff,services};
  if(!same(seen.expenses,sent.expenses)){if(!p.economy)deny();next.expenses=sent.expenses}
+ if(!same(seen.mailings,sent.mailings)){if(!p.mailing)deny();next.mailings=sent.mailings}
+ if(!same(seen.certificates,sent.certificates)){if(!p.certEdit)deny();next.certificates=sent.certificates}
  if(!same(seen.payouts,sent.payouts)){if(!p.economy)deny();next.payouts=sent.payouts}
  return next;
 }
@@ -267,13 +277,26 @@ async function route(req,res){
    users=users.map(u=>closed.includes(u.name)?{...u,enabled:false}:u);
    items.push(...closed.map(n=>({type:'accounts',text:'Відключено акаунт: '+n})));
    if(!person&&!closed.length&&same(state.data,next))return respond(res,200,{rev:state.rev});
+   const before=state.data;
    commit({...state,rev:state.rev+1,data:next,users},who.name,'calendar-update',items);
+   Telegram.notify(state.telegram,before,next);
    for(const [key,v] of sessions)if(closed.includes(v.name))sessions.delete(key);
    return respond(res,200,{rev:state.rev});
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');
   if(method==='GET'&&p==='/api/audit')return respond(res,200,{audit:[...state.audit].reverse()});
   if(method==='GET'&&p==='/api/team')return respond(res,200,{users:state.users.map(({name,role,enabled})=>({name,role,enabled})),roles:state.roles});
+  if(p==='/api/telegram'&&method==='GET')return respond(res,200,Telegram.publicConfig(state.telegram));
+  if(p==='/api/telegram'&&method==='PUT'){
+   const cfg=Telegram.merge(state.telegram,await body(req));if(!cfg)fail(422,'Перевірте токен бота та ідентифікатор чату.');
+   commit({...state,telegram:cfg},who.name,'telegram-updated',[{type:'accounts',text:'Змінено налаштування сповіщень Telegram'}]);
+   return respond(res,200,Telegram.publicConfig(cfg));
+  }
+  if(p==='/api/telegram/test'&&method==='POST'){
+   const c=state.telegram;if(!c.token||!c.chat)fail(422,'Спершу збережіть токен і чат.');
+   try{await Telegram.send(c.token,c.chat,'✅ Тестове повідомлення з Salon CRM')}catch(e){console.error('Telegram:',e.status||e.code||e.name);fail(502,'Telegram не прийняв повідомлення. Перевірте токен, чат і що бот доданий у чат.')}
+   return respond(res,200,{ok:true});
+  }
   if(method==='PUT'&&p==='/api/roles'){
    const b=await body(req);if(!userFor(req))fail(401,'Потрібно увійти.');
    if(!Core.validRoles(b.roles))fail(422,'Перевірте ролі: назви мають бути різні, а редагування неможливе без перегляду.');

@@ -69,10 +69,10 @@ const suggest=(s,a,now=dateKey())=>{
 };
 const conflicts=(s,now=dateKey())=>impacted(s,now).sort((x,y)=>x.date.localeCompare(y.date)||x.start-y.start).map(a=>({booking:a,reason:reason(s,a),...suggest(s,a,now)}));
 // Права ролей доступу. Власник завжди має все й у списку ролей відсутній.
-const permKeys=['bookView','bookEdit','bookCancel','bookOwn','clientView','clientEdit','teamView','teamEdit','serviceView','serviceEdit','economy'];
-const permNeeds={bookEdit:'bookView',bookCancel:'bookView',clientEdit:'clientView',teamEdit:'teamView',serviceEdit:'serviceView'};
+const permKeys=['bookView','bookEdit','bookCancel','bookOwn','clientView','clientEdit','teamView','teamEdit','serviceView','serviceEdit','economy','mailing','certView','certEdit'];
+const permNeeds={bookEdit:'bookView',bookCancel:'bookView',clientEdit:'clientView',teamEdit:'teamView',serviceEdit:'serviceView',mailing:'clientView',certEdit:'certView'};
 const role=(id,name,on)=>({id,name,perms:Object.fromEntries(permKeys.map(k=>[k,on.includes(k)]))});
-const defaultRoles=()=>[role('admin','Адміністратор',['bookView','bookEdit','bookCancel','clientView','clientEdit']),role('master','Майстер',['bookView','bookOwn']),role('cleaner','Прибиральник',[])];
+const defaultRoles=()=>[role('admin','Адміністратор',['bookView','bookEdit','bookCancel','clientView','clientEdit','certView','certEdit']),role('master','Майстер',['bookView','bookOwn']),role('cleaner','Прибиральник',[])];
 const validRoles=l=>Array.isArray(l)&&l.length<=30&&['admin','master'].every(id=>l.some(r=>r?.id===id))&&new Set(l.map(r=>r?.id)).size===l.length&&new Set(l.map(r=>String(r?.name).trim().toLowerCase())).size===l.length&&l.every(r=>r&&/^[\w-]{1,100}$/.test(r.id)&&r.id!=='owner'&&typeof r.name==='string'&&r.name.trim()&&r.name.length<=40&&r.name.trim().toLowerCase()!=='власник'&&r.perms&&Object.keys(r.perms).every(k=>permKeys.includes(k))&&permKeys.every(k=>typeof r.perms[k]==='boolean')&&Object.entries(permNeeds).every(([k,v])=>!r.perms[k]||r.perms[v]));
 const empty=()=>({version:1,demo:false,shift:defaultShift(),hours:Array.from({length:7},(_,i)=>i<6?row(540,1140):null),staff:[],clients:[],services:[],bookings:[],expenses:[]});
 const money=n=>Math.round(n*100)/100;
@@ -97,10 +97,11 @@ const keepSchedule=(old,v,key,now=dateKey())=>{
 const scheduleAt=(x,key,d)=>x[key+'History']?.find(h=>d<=h.to)?.[key]||x[key];
 // Зарплата = години за графіком × ставка + відсоток від завершених послуг. Години рахуємо до сьогодні включно.
 const workMinutes=(now,v,d)=>{const s={...now,hours:scheduleAt(now,'hours',d),staff:[{...v,week:scheduleAt(v,'week',d)}]};if(bookable(v))return segments(s,v.id,d).reduce((q,w)=>q+w.to-w.from,0);const w=staffShift(s,v.id,d);return w?w.to-w.from-(w.pause?w.pause.to-w.pause.from:0):0};
-const econ=(s,m,now=dateKey())=>{
+// cap: рахувати лише до цієї дати включно (порівняння «за ті самі дні»).
+const econ=(s,m,now=dateKey(),cap='9999')=>{
  const days=monthDays(m).filter(d=>d<=now);
  const inMonth=s.bookings.filter(a=>a.date.startsWith(m));
- const done=inMonth.filter(a=>a.status==='done');
+ const done=inMonth.filter(a=>a.status==='done'&&a.date<=cap);
  const pending=inMonth.filter(a=>active(a)&&a.date<now).length;
  const staff=s.staff.filter(v=>!v.left||monthOf(v.left)>=m||done.some(a=>a.staffId===v.id)).map(v=>{
   let minutes=0,paid=0,earned=0;const rates=new Set(),percents=new Set(),by=new Map();
@@ -118,7 +119,7 @@ const econ=(s,m,now=dateKey())=>{
  const by=new Map();for(const a of done){const r=by.get(a.serviceName)||{name:a.serviceName,count:0,sum:0};r.count++;r.sum=money(r.sum+a.price);by.set(a.serviceName,r)}
  const services=[...by.values()].sort((a,b)=>b.count-a.count||b.sum-a.sum);
  const again=x=>({...x,date:m+'-'+String(Math.min(Number(x.date.slice(8)),monthDays(m).length)).padStart(2,'0'),again:true});
- const expenses=(s.expenses||[]).flatMap(x=>x.date.startsWith(m)?[x]:x.repeat&&x.date<m?[again(x)]:[]).sort((a,b)=>b.date.localeCompare(a.date));
+ const expenses=(s.expenses||[]).flatMap(x=>x.date.startsWith(m)?[x]:x.repeat&&x.date<m?[again(x)]:[]).filter(x=>x.date<=cap).sort((a,b)=>b.date.localeCompare(a.date));
  const cat=new Map();for(const x of expenses)cat.set(x.category,money((cat.get(x.category)||0)+x.amount));
  const revenue=money(done.reduce((n,a)=>n+a.price,0)),salaries=money(staff.reduce((n,x)=>n+x.pay,0)),spent=money(expenses.reduce((n,x)=>n+x.amount,0));
  return {staff,services,expenses,categories:[...cat].map(([name,sum])=>({name,sum})).sort((a,b)=>b.sum-a.sum),pending,count:done.length,revenue,salaries,spent,profit:money(revenue-salaries-spent)};
@@ -145,6 +146,14 @@ const sample=(d=dateKey())=>{
  s.expenses=[['Оренда',18000,'Оренда приміщення'],['Матеріали',4200,'Олії та рушники'],['Комунальні',2600,'Світло й вода'],['Реклама',1500,'Соцмережі']].map(([category,amount,note],i)=>({id:'e'+i,date:prev+'-'+String(3+i*5).padStart(2,'0'),category,amount,note}));
  return s;
 };
+// Сертифікати: облік номіналу й списань. Гроші CRM не приймає, код легко диктувати (без 0/O, 1/I/L, 5/S, 8/B).
+const certAlphabet='ACDEFGHJKMNPRTUWXY234679';
+const certCode=(rand=Math.random)=>Array.from({length:7},(_,i)=>i===3?'-':certAlphabet[Math.floor(rand()*certAlphabet.length)]).join('');
+const certNorm=t=>String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const certLeft=c=>c.kind==='money'?money(c.amount-(c.uses||[]).reduce((n,u)=>n+u.amount,0)):c.closed?0:1;
+const certStatus=(c,d=dateKey())=>c.closed||c.kind==='money'&&certLeft(c)<=0?'used':c.expires<d?'expired':'active';
+const certStatuses={active:'Активний',used:'Використаний',expired:'Прострочений'};
+const certOK=(l,isObj,str)=>l===undefined||Array.isArray(l)&&l.length<=20000&&new Set(l.map(x=>certNorm(x?.code))).size===l.length&&l.every(x=>isObj(x)&&str(x.id,100)&&typeof x.code==='string'&&/^[A-Z0-9]{3,4}-[A-Z0-9]{3,4}$/.test(x.code)&&(x.kind==='money'?Number.isFinite(x.amount)&&x.amount>0&&x.amount<=1e7&&Array.isArray(x.uses)&&x.uses.length<=500&&x.uses.every(u=>isObj(u)&&dateOK(u.date)&&Number.isFinite(u.amount)&&u.amount>0)&&certLeft(x)>=0&&x.service===undefined:x.kind==='service'&&str(x.service,120)&&x.amount===undefined&&x.uses===undefined)&&dateOK(x.issued)&&dateOK(x.expires)&&x.expires>=x.issued&&(x.closed===undefined||x.closed===true)&&[x.name,x.note].every(v=>v===undefined||typeof v==='string'&&v.length<=200));
 const historyOK=(l,key,ok)=>l===undefined||Array.isArray(l)&&l.length<=1000&&l.every((h,i)=>h&&dateOK(h.to)&&(!i||l[i-1].to<h.to)&&Array.isArray(h[key])&&h[key].length===7&&h[key].every(ok));
 const valid=s=>{
  const isObj=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -153,18 +162,21 @@ const valid=s=>{
  for(const k of ['staff','clients','services','bookings']){const l=s[k];if(!Array.isArray(l)||l.length>20000||!l.every(x=>isObj(x)&&str(x.id,100))||new Set(l.map(x=>x.id)).size!==l.length)return false}
  const has=(l,id)=>l.some(x=>x.id===id);
  if(s.shift!==undefined&&!(isObj(s.shift)&&Array.isArray(s.shift.days)&&s.shift.days.length===7&&s.shift.days.every(x=>typeof x==='boolean')&&shiftOK(row(s.shift.from,s.shift.to,s.shift.pause))))return false;
- if(!s.staff.every(x=>(x.role===undefined||Object.hasOwn(roles,x.role))&&str(x.name)&&/^#[\da-f]{6}$/i.test(x.color)&&Array.isArray(x.week)&&x.week.length===7&&x.week.every(shiftOK)&&historyOK(x.weekHistory,'week',shiftOK)&&isObj(x.overrides)&&Object.entries(x.overrides).every(([d,v])=>dateOK(d)&&shiftOK(v))&&(x.rate===undefined||Number.isFinite(x.rate)&&x.rate>=0&&x.rate<=1000000)&&(x.percent===undefined||Number.isFinite(x.percent)&&x.percent>=0&&x.percent<=100)&&[x.phone,x.telegram].every(v=>v===undefined||typeof v==='string'&&v.length<=40)&&(x.priority===undefined||Number.isInteger(x.priority)&&x.priority>=1&&x.priority<=99)&&(x.left===undefined||dateOK(x.left))&&(x.payHistory===undefined||Array.isArray(x.payHistory)&&x.payHistory.length<=1000&&x.payHistory.every((h,i,l)=>isObj(h)&&dateOK(h.to)&&(!i||l[i-1].to<h.to)&&Number.isFinite(h.rate)&&h.rate>=0&&h.rate<=1000000&&Number.isFinite(h.percent)&&h.percent>=0&&h.percent<=100))))return false;
+ if(!s.staff.every(x=>(x.role===undefined||Object.hasOwn(roles,x.role))&&str(x.name)&&/^#[\da-f]{6}$/i.test(x.color)&&Array.isArray(x.week)&&x.week.length===7&&x.week.every(shiftOK)&&historyOK(x.weekHistory,'week',shiftOK)&&isObj(x.overrides)&&Object.entries(x.overrides).every(([d,v])=>dateOK(d)&&shiftOK(v))&&(x.rate===undefined||Number.isFinite(x.rate)&&x.rate>=0&&x.rate<=1000000)&&(x.percent===undefined||Number.isFinite(x.percent)&&x.percent>=0&&x.percent<=100)&&[x.phone,x.telegram].every(v=>v===undefined||typeof v==='string'&&v.length<=40)&&(x.tgChat===undefined||typeof x.tgChat==='string'&&/^-?\d{5,20}$/.test(x.tgChat))&&(x.priority===undefined||Number.isInteger(x.priority)&&x.priority>=1&&x.priority<=99)&&(x.hidden===undefined||x.hidden===true)&&(x.left===undefined||dateOK(x.left))&&(x.payHistory===undefined||Array.isArray(x.payHistory)&&x.payHistory.length<=1000&&x.payHistory.every((h,i,l)=>isObj(h)&&dateOK(h.to)&&(!i||l[i-1].to<h.to)&&Number.isFinite(h.rate)&&h.rate>=0&&h.rate<=1000000&&Number.isFinite(h.percent)&&h.percent>=0&&h.percent<=100))))return false;
  const logins=s.staff.filter(x=>x.login!==undefined);
  if(!logins.every(x=>typeof x.login==='string'&&/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(x.login))||new Set(logins.map(x=>x.login)).size!==logins.length)return false;
  if(s.expenses!==undefined&&!(Array.isArray(s.expenses)&&s.expenses.length<=20000&&new Set(s.expenses.map(x=>x?.id)).size===s.expenses.length&&s.expenses.every(x=>isObj(x)&&str(x.id,100)&&dateOK(x.date)&&str(x.category,60)&&Number.isFinite(x.amount)&&x.amount>0&&x.amount<=1e9&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200)&&(x.repeat===undefined||typeof x.repeat==='boolean')&&x.category.trim().toLowerCase()!=='зарплата')))return false;
  // Позначка «Віддано»: лише облік, ніяких виплат у системі немає.
  if(s.payouts!==undefined&&!(Array.isArray(s.payouts)&&s.payouts.length<=20000&&s.payouts.every((x,i,l)=>isObj(x)&&has(s.staff,x.staffId)&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x.month)&&l.findIndex(y=>y.staffId===x.staffId&&y.month===x.month)===i)))return false;
- if(!s.clients.every(x=>str(x.name)&&str(x.phone,40)&&phone(x.phone).length>=7&&phone(x.phone).length<=15)||new Set(s.clients.map(x=>phone(x.phone))).size!==s.clients.length)return false;
+ if(!s.clients.every(x=>typeof x.name==='string'&&x.name.length<=120&&typeof x.phone==='string'&&x.phone.length<=40&&(x.name.trim()||phone(x.phone))&&(!phone(x.phone)||phone(x.phone).length>=7&&phone(x.phone).length<=15))||new Set(s.clients.map(x=>phone(x.phone)).filter(Boolean)).size!==s.clients.filter(x=>phone(x.phone)).length)return false;
  // Теги й власні поля клієнта: перелік задає власник, картка посилається на нього за id.
  const defs=(l,max)=>l===undefined||Array.isArray(l)&&l.length<=max&&l.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,40))&&new Set(l.map(x=>x.id)).size===l.length&&new Set(l.map(x=>x.name.trim().toLowerCase())).size===l.length;
  if(!defs(s.clientTags,30)||!defs(s.clientFields,10))return false;
  const tagIds=new Set((s.clientTags||[]).map(x=>x.id)),fieldIds=new Set((s.clientFields||[]).map(x=>x.id));
- if(!s.clients.every(x=>(x.tags===undefined||Array.isArray(x.tags)&&new Set(x.tags).size===x.tags.length&&x.tags.every(t=>tagIds.has(t)))&&(x.fields===undefined||isObj(x.fields)&&Object.entries(x.fields).every(([k,v])=>fieldIds.has(k)&&str(v,500)))))return false;
+ if(!s.clients.every(x=>(x.archived===undefined||x.archived===true)&&(x.tags===undefined||Array.isArray(x.tags)&&new Set(x.tags).size===x.tags.length&&x.tags.every(t=>tagIds.has(t)))&&(x.fields===undefined||isObj(x.fields)&&Object.entries(x.fields).every(([k,v])=>fieldIds.has(k)&&str(v,500)))))return false;
+ // Розсилки: збережений список клієнтів і текст; відправки немає, доки не підключено канал.
+ if(s.mailings!==undefined&&!(Array.isArray(s.mailings)&&s.mailings.length<=1000&&new Set(s.mailings.map(x=>x?.id)).size===s.mailings.length&&s.mailings.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,100)&&dateOK(x.date)&&typeof x.text==='string'&&x.text.length<=mailMax&&Array.isArray(x.clientIds)&&x.clientIds.length<=20000&&new Set(x.clientIds).size===x.clientIds.length&&x.clientIds.every(i=>has(s.clients,i)))))return false;
+ if(!certOK(s.certificates,isObj,str)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
  if(s.cardFields!==undefined&&!(Array.isArray(s.cardFields)&&new Set(s.cardFields).size===s.cardFields.length&&s.cardFields.every(k=>Object.hasOwn(cardKeys,k))))return false;
  if(!s.services.every(x=>str(x.name)&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&Number.isFinite(x.price)&&x.price>=0&&Array.isArray(x.staffIds)&&x.staffIds.every(y=>has(s.staff,y))))return false;
  return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200));
@@ -172,8 +184,14 @@ const valid=s=>{
 // Що показувати на картці запису в календарі: ім'я клієнта й майстра є завжди.
 const cardKeys={phone:'Телефон',service:'Послуга',price:'Ціна',status:'Статус',note:'Нотатка'};
 const cardFieldsOf=s=>s.cardFields||['service','status'];
+const mailMax=600;
+// Клієнт потрапляє в розсилку, якщо він не в архіві й має повний номер (10+ цифр).
+const mailable=c=>!c.archived&&phone(c.phone).length>=10;
+const fill=(text,name)=>text.replace(/\{ім['’]я\}/gi,String(name).trim().split(/\s+/)[0]);
+// SMS: кирилиця — 70 символів (67 у частині), латиниця — 160 (153). Рахуємо за найдовшою підстановкою імені.
+const smsInfo=(text,names)=>{const parts=t=>{if(!t)return 0;const u=/[^\x00-\x7f]/.test(t),one=u?70:160,many=u?67:153;return t.length<=one?1:Math.ceil(t.length/many)};return {chars:text.length,parts:Math.max(...(names.length?names:['']).map(n=>parts(fill(text,n))))}};
 const plural=(n,[one,few,many])=>{const m=Math.abs(n)%100,d=m%10;return n+' '+(m>10&&m<20?many:d===1?one:d>1&&d<5?few:many)};
-return {cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule};
+return {mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

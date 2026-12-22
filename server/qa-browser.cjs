@@ -80,6 +80,13 @@ await evaluate("document.querySelector('[data-act=dismiss-confirm]').click()");
 await poll(()=>evaluate("S.staff.some(m=>m.login==='browsercleaner'&&m.left)&&document.querySelector('#app').textContent.includes('Вхід вимкнено')"));
 console.log('Browser: owner creates an employee with an account, then dismisses them');
 await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await evaluate("document.querySelector('[data-act=new-staff]').click()");await delay(400);if(await evaluate("document.documentElement.scrollWidth>390||document.querySelector('#dialog').scrollWidth>document.querySelector('#dialog').clientWidth"))throw Error('390px: staff dialog overflow');await evaluate("document.querySelector('#dialog').close()");if(await evaluate("document.documentElement.scrollWidth>390"))throw Error('390px: staff overflow');await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await evaluate('render()');await delay(200);if(!await evaluate("(()=>{const t=document.querySelector('.team-week'),r=t.getBoundingClientRect();return r.right<=390&&!/\\d:00/.test(t.querySelector('tbody').textContent.replace(/[а-яіїє]+/gi,''))&&[...t.querySelectorAll('tbody tr:not(.salon-row)')].every(x=>[...x.children].filter(c=>c.getClientRects().length).every(c=>c.getBoundingClientRect().right<=390.5))})()"))throw Error('390px: team week table is misaligned or times are not shortened');await evaluate("document.querySelector('.staff-item').click()");await delay(300);
+if(!await evaluate("(()=>{const v=s=>{const e=document.querySelector(s);return !!e&&e.getClientRects().length>0};return v('.staff-card')&&v('.staff-back')&&!v('.team-panel')&&!!document.querySelector('.tab[aria-selected=true]')&&document.documentElement.scrollWidth<=390})()"))throw Error('390px: staff card must be a separate screen with Back');
+await evaluate("document.querySelector('[data-act=staff-back]').click()");await delay(200);
+if(!await evaluate("(()=>{const v=s=>{const e=document.querySelector(s);return !!e&&e.getClientRects().length>0};return !v('.staff-card')&&v('.team-panel')})()"))throw Error('390px: Back must return to the team list');
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+if(!await evaluate("!!document.querySelector('.staff-card')&&document.querySelector('.staff-back').getClientRects().length===0"))throw Error('Desktop: card visible, Back hidden');
+console.log('Browser: staff card is a separate screen on the phone, with tabs on desktop');
 await evaluate("document.querySelector('[data-nav=calendar]').click()");
 await poll(()=>evaluate("!!document.querySelector('[data-act=new-book]')"));
 await evaluate("document.querySelector('[data-act=new-book]').click()");
@@ -96,11 +103,15 @@ await poll(()=>evaluate("typeof S!=='undefined'&&document.documentElement.datase
 console.log('Browser: theme switch persists after reload');
 for(const [width,height] of [[390,844],[1440,900]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
 for(const [hash,act] of [['services','new-service'],['staff','new-staff']]){await evaluate("location.hash='"+hash+"'");await delay(150);
-if(!await evaluate("(()=>{const b=document.querySelector('[data-act="+act+"].pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<20&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b})()"))throw Error(width+'px: '+act+' must be pinned')}
+if(!await evaluate("(()=>{const b=document.querySelector('[data-act="+act+"].pinned'),r=b.getBoundingClientRect();return innerHeight-r.bottom<(innerWidth<=640?100:20)&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b})()"))throw Error(width+'px: '+act+' must be pinned')}
 await evaluate("location.hash='services'");await delay(100);await evaluate("document.querySelector('[data-act=new-service]').click()");
 if(!await evaluate("!!document.querySelector('[name=eligible-search]')&&getComputedStyle(document.querySelector('#dialog .form-actions')).position==='sticky'&&(getComputedStyle(document.querySelector('.theme-toggle')).display==='none')===(innerWidth<=640)"))throw Error(width+'px: service dialog');
 await evaluate("dlg.close()")}
 console.log('Browser: pinned buttons, master search and phone theme toggle');
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await evaluate("document.querySelector('.more-btn').click()");
+if(!await evaluate("(()=>{const m=document.querySelector('#more'),t=[...m.querySelectorAll('button')].map(x=>x.textContent);return !m.hidden&&t.includes('Пароль')&&t.includes('Вийти')&&!document.querySelector('.sidebar .local').offsetParent})()"))throw Error('390px: «Ще» must hold Пароль and Вийти');
+await evaluate("document.querySelector('.more-btn').click()");await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+console.log('Browser: phone account menu holds password and logout');
 await evaluate("document.querySelector('#server-logout').click()");
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Вхід для команди'"));
 console.log('Browser: logout returns to sign-in');
@@ -108,10 +119,10 @@ await evaluate("(()=>{const f=document.querySelector('form');f.elements.name.val
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Календар'&&typeof S!=='undefined'"));
 const menu=await evaluate("[...document.querySelectorAll('[data-nav]')].filter(a=>a.offsetParent).map(a=>a.dataset.nav).join()");
 await evaluate("location.hash='settings'");await delay(100);
-if(menu!=='me,calendar,clients'||await evaluate("document.querySelector('h1').textContent!=='Календар'||!!document.querySelector('#team')"))throw Error('Desk account sees owner sections: '+menu);
+if(menu!=='me,calendar,clients,certificates'||await evaluate("document.querySelector('h1').textContent!=='Календар'||!!document.querySelector('#team')"))throw Error('Desk account sees owner sections: '+menu);
 await evaluate("location.hash='me'");
-await poll(()=>evaluate("document.querySelector('h1').textContent==='Мій кабінет'&&document.querySelectorAll('.my-day').length===7&&!!document.querySelector('#my-pay .eco-line.total')"));
-if(await evaluate("!!document.querySelector('.team-week,[data-act=dismiss-staff],#app .btn.primary')"))throw Error('cabinet shows only own data');
+await poll(()=>evaluate("document.querySelector('h1').textContent==='Мій день'&&document.querySelectorAll('.my-day').length===7&&!!document.querySelector('#my-pay .eco-line.total')"));
+if(await evaluate("!!document.querySelector('.team-week,[data-act=dismiss-staff]')"))throw Error('cabinet shows only own data');
 await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
 if(await evaluate("document.documentElement.scrollWidth>390"))throw Error('390px: cabinet overflow');
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
@@ -135,7 +146,7 @@ await poll(()=>evaluate("typeof S!=='undefined'&&!!document.querySelector('[data
 await evaluate("(()=>{window.SalonServer.user.perms={bookView:true,bookOwn:true};window.SalonServer.user.card='ma';S=C.sample();render()})()");
 if(await evaluate("!!document.querySelector('[data-act=new-book],[data-act=slot]')"))throw Error('view-only role sees booking controls');
 await evaluate("actions['edit-book']('a0')");
-if(await evaluate("!!document.querySelector('#dialog form,#dialog [data-act=cancel-book],#dialog [data-act=change-book]')"))throw Error('view-only role can change a booking');
+if(await evaluate("!!document.querySelector('#dialog form,#dialog [data-act=cancel-book],#dialog [data-act=change-book],#dialog [data-act=set-status]')"))throw Error('view-only role can change a booking');
 console.log('Browser: view-only master gets no booking controls');
 if(exceptions.length)throw Error(exceptions.join('; '));
 console.log('BROWSER PASS 15');

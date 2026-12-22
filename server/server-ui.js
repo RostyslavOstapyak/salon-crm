@@ -13,9 +13,9 @@ async function api(url,method='GET',body){
 function input(title,name,type='text',more=''){return '<label class="field full">'+title+'<input name="'+name+'" type="'+type+'" required '+more+'></label>'}
 const eventNames={'owner-created':'Створено власника','calendar-update':'Оновлено дані','password-changed':'Змінено свій пароль','team-account-created':'Створено акаунт','team-account-disabled':'Відключено акаунт','team-role-changed':'Змінено роль','roles-updated':'Змінено права ролей'};
 // Sections of the permission matrix: title, then [permission, label].
-const matrix=[['Записи',[['bookView','Перегляд'],['bookEdit','Редагування'],['bookCancel','Скасування'],['bookOwn','Лише свої']]],['Клієнти',[['clientView','Перегляд'],['clientEdit','Редагування']]],['Команда й графіки',[['teamView','Перегляд'],['teamEdit','Редагування']]],['Послуги',[['serviceView','Перегляд'],['serviceEdit','Редагування']]],['Економіка',[['economy','Повний доступ']]]];
+const matrix=[['Записи',[['bookView','Перегляд'],['bookEdit','Редагування'],['bookCancel','Скасування'],['bookOwn','Лише свої']]],['Клієнти',[['clientView','Перегляд'],['clientEdit','Редагування']]],['Команда й графіки',[['teamView','Перегляд'],['teamEdit','Редагування']]],['Послуги',[['serviceView','Перегляд'],['serviceEdit','Редагування']]],['Економіка',[['economy','Повний доступ']]],['Розсилки',[['mailing','Створення й зміна']]],['Сертифікати',[['certView','Перегляд'],['certEdit','Редагування']]]];
 const roleTable=roles=>'<table class="matrix" style="--roles:'+roles.length+'"><thead><tr><th>Розділ</th>'+roles.map(r=>'<th><input data-name data-role="'+E(r.id)+'" aria-label="Назва ролі" maxlength="40" value="'+E(r.name)+'">'+(r.id==='admin'||r.id==='master'?'':'<button type="button" class="btn tiny danger" data-remove data-role="'+E(r.id)+'">Видалити</button>')+'</th>').join('')+'</tr></thead><tbody>'+matrix.map(([title,list])=>'<tr class="matrix-group"><th colspan="'+(roles.length+1)+'"><span>'+title+'</span></th></tr>'+list.map(([k,l])=>'<tr><th scope="row">'+l+'</th>'+roles.map(r=>'<td><label><input type="checkbox" data-role="'+E(r.id)+'" data-perm="'+k+'" aria-label="'+E(r.name)+': '+title+', '+l+'"'+(r.perms[k]?' checked':'')+'></label></td>').join('')+'</tr>').join('')).join('')+'</tbody></table>';
-const journalTypes={clients:'Клієнти',bookings:'Записи',schedule:'Графіки',staff:'Працівники',services:'Послуги',expenses:'Витрати',accounts:'Акаунти'};
+const journalTypes={clients:'Клієнти',bookings:'Записи',schedule:'Графіки',staff:'Працівники',services:'Послуги',expenses:'Витрати',mailings:'Розсилки',certificates:'Сертифікати',accounts:'Акаунти'};
 async function journalDialog(){
  let audit;try{({audit}=await api('/api/audit'))}catch(e){toast.textContent=e.message;return}
  openDialog('Журнал дій','<label class="field">Тип дії<select id="journal-type">'+opt('','Усі','')+Object.entries(journalTypes).map(([k,v])=>opt(k,v,'')).join('')+'</select></label><div id="journal-list"></div>');
@@ -40,7 +40,7 @@ function login(setup){
 try{
  const d=await api('/api/session');if(!d.user)return login(d.setup);
  const initial=await api('/api/data');let rev=initial.rev;
- const ctl={initial,user:d.user,account:null,pay(month){return api('/api/pay?month='+month)},async roles(){return (await api('/api/team')).roles},async save(data){
+ const ctl={initial,api,user:d.user,account:null,pay(month){return api('/api/pay?month='+month)},async roles(){return (await api('/api/team')).roles},async save(data){
   const account=ctl.account||undefined;ctl.account=null;
   try{rev=(await api('/api/data','PUT',{rev,data,account})).rev}
   catch(e){if(e.status===401){location.reload();throw e}if(e.status===409){const latest=await api('/api/data');rev=latest.rev;if(typeof window.salonFresh==='function')window.salonFresh(latest.data)}throw e}
@@ -93,7 +93,7 @@ try{
  const meta=sidebar.querySelector('.local');meta.innerHTML='<span class="chip" title="Поточний користувач">● '+E(d.user.name)+'</span><div class="account-actions"><button type="button" id="my-password" class="btn tiny" title="Змінити мій пароль">Пароль</button><button type="button" id="server-logout" class="btn tiny">Вийти</button></div>';
  sidebar.querySelector('#my-password').onclick=passwordDialog;
  sidebar.querySelector('#server-logout').onclick=async()=>{try{await api('/api/logout','POST');location.reload()}catch(e){toast.textContent=e.message}};
- if(d.user.role!=='owner')for(const [k,p] of [['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['economy','economy'],['settings']])if(!d.user.perms[p])sidebar.querySelector('[data-nav='+k+']').remove();
+ if(d.user.role!=='owner')for(const [k,p] of [['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['economy','economy'],['certificates','certView'],['settings']])if(!d.user.perms[p])sidebar.querySelector('[data-nav='+k+']').remove();
  for(const tag of document.querySelectorAll('script[data-src]')){const script=document.createElement('script');script.src=tag.dataset.src;script.async=false;document.body.append(script)}
  setInterval(async()=>{if(document.hidden||document.querySelector('#dialog').open||document.querySelector('#roles[data-dirty]')||document.activeElement?.matches('input,select,textarea'))return;
   try{const updated=await api('/api/data');if(JSON.stringify(updated.user)!==JSON.stringify(d.user))return location.reload();if(updated.rev>rev&&window.salonRefresh){rev=updated.rev;window.salonRefresh(updated.data)}}catch(e){if(e.status===401)location.reload()}

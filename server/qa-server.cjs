@@ -6,7 +6,7 @@ const out=[],delay=ms=>new Promise(r=>setTimeout(r,ms));let child;
 const pass=s=>{out.push(s);console.log(out.length+'. '+s)};
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 (async()=>{const p=await port(),url='http://127.0.0.1:'+p;
- function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
+ function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TELEGRAM_API:'http://127.0.0.1:'+tgPort,SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
  async function stop(){if(child.exitCode===null&&!child.signalCode){const done=new Promise(r=>child.once('exit',r));child.kill();await done}}
  const request=async(route,{method='GET',cookie='',data,origin=url}={})=>{const h={};if(cookie)h.cookie=cookie;if(method!=='GET'){h.origin=origin;h['Content-Type']='application/json'}
  return fetch(url+route,{method,headers:h,body:method==='GET'?undefined:JSON.stringify(data??{})})};
@@ -15,6 +15,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const post=(data,cookie)=>({method:'POST',data,cookie});
  const put=(cookie,rev,data)=>({method:'PUT',data:{rev,data},cookie});
  const data=async(cookie)=>(await check('/api/data',200,{cookie}))[0];
+ const tgPort=await port(),tgLog=[];let tgStatus=200;
+ const tgStub=require('node:http').createServer((q,r)=>{let t='';q.on('data',c=>t+=c);q.on('end',()=>{tgLog.push({url:q.url,body:JSON.parse(t||'{}')});r.writeHead(tgStatus);r.end('{}')})});
+ await new Promise(r=>tgStub.listen(tgPort,'127.0.0.1',r));
  const getCookie=r=>r.headers.get('set-cookie').split(';')[0];
  const ownerPassword='owner-test-only-246810',assistantPassword='reception-test-only-246810';
  start();await ready();
@@ -48,6 +51,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const cur=await data(owner),bad=JSON.parse(JSON.stringify(cur.data));bad.expenses[0].amount=-5;await check('/api/data',422,put(owner,cur.rev,bad));
   const rate=JSON.parse(JSON.stringify(cur.data));rate.staff[0].rate=150;await check('/api/data',403,put(desk,cur.rev,rate));
   const pay=JSON.parse(JSON.stringify((await data(owner)).data));pay.payouts=[{staffId:pay.staff[0].id,month:'2026-11'}];const rev=(await data(owner)).rev;await check('/api/data',403,put(desk,rev,pay));await check('/api/data',200,put(owner,rev,pay));assert(!JSON.stringify((await data(desk)).data).includes('payouts'));
+  const ml=JSON.parse(JSON.stringify((await data(owner)).data));ml.mailings=[{id:'mail1',name:'Тест',date:'2026-12-01',text:'Знижка',clientIds:[ml.clients[0].id]}];const mrev=(await data(owner)).rev;await check('/api/data',403,put(desk,mrev,ml));await check('/api/data',200,put(owner,mrev,ml));assert(!JSON.stringify((await data(desk)).data).includes('mailings'),'mailings must not reach a role without the right');ml.mailings[0].clientIds=['none'];await check('/api/data',422,put(owner,(await data(owner)).rev,ml));
+  pass('Mailings need their own right: 403 without it, hidden from the desk, validated');
   pass('Expenses and pay rates are owner-only and validated on server');}
  {const Core=require('../core.js'),s=Core.empty();s.staff=[{id:'p',name:'P',color:'#112233',rate:100,percent:20,week:Array.from({length:7},()=>Core.row(600,1080,Core.row(780,840))),overrides:{}}];
   s.services=[{id:'a',name:'A',duration:60,price:1000,staffIds:['p']}];s.clients=[{id:'c',name:'C',phone:'0501234567'}];
@@ -75,6 +80,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/data',403,put(desk,cur.rev,t));await check('/api/data',200,put(owner,cur.rev,t));
   for(const bad of [d=>d.clients[0].tags=['nope'],d=>d.clients[0].fields={nope:'x'},d=>d.clientTags.push({id:'v2',name:'vip'}),d=>d.clientFields[0].name='']){const v=await data(owner),x=copy(v.data);bad(x);await check('/api/data',422,put(owner,v.rev,x))}
   let v=await data(desk);const x=copy(v.data);x.clients[0].tags=['vip'];x.clients[0].fields={al:'горіхи'};await check('/api/data',200,put(desk,v.rev,x));
+  v=await data(desk);{const z=copy(v.data);z.clients[0].archived=true;await check('/api/data',403,put(desk,v.rev,z));z.clients.shift();await check('/api/data',403,put(desk,v.rev,z))}
+  {const o=await data(owner),z=copy(o.data);z.clients[0].archived=true;await check('/api/data',200,put(owner,o.rev,z));const d=await data(desk),y2=copy(d.data);delete y2.clients[0].archived;await check('/api/data',403,put(desk,d.rev,y2));const o2=await data(owner),z2=copy(o2.data);delete z2.clients[0].archived;await check('/api/data',200,put(owner,o2.rev,z2))}
   v=await data(desk);const y=copy(v.data);y.clientTags=[];y.clients[0].tags=[];await check('/api/data',403,put(desk,v.rev,y));
   await check('/api/team/role',200,post({name:'reception',role:'cleaner'},owner));
   const hidden=(await data(desk)).data;assert(!hidden.clientTags&&!hidden.clientFields&&hidden.clients.every(c=>!c.tags&&!c.fields));
@@ -122,6 +129,16 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   cur=await data(owner);const own=await data(mc);
   assert(C.valid(own.data)&&own.data.staff.length===1&&own.data.bookings.length&&own.data.bookings.every(a=>a.staffId==='ma'));
   assert(!/"(rate|percent|expenses)"|000 000 00/.test(JSON.stringify(own.data)));
+  {const row={id:'c1',code:'K7M-4PX',kind:'money',amount:1000,uses:[{date:'2026-12-01',amount:300}],issued:'2026-12-01',expires:'2027-12-01'};
+   const mv=await data(mc),mx=JSON.parse(JSON.stringify(mv.data));mx.certificates=[row];await check('/api/data',403,put(mc,mv.rev,mx));
+   const dv=await data(desk),dx=JSON.parse(JSON.stringify(dv.data));dx.certificates=[row];await check('/api/data',200,put(desk,dv.rev,dx));
+   assert(!JSON.stringify((await data(mc)).data).includes('K7M-4PX')&&JSON.stringify((await data(owner)).data).includes('K7M-4PX'));
+   {const [{roles}]=await check('/api/team',200,{cookie:owner}),p=id=>roles.find(r=>r.id===id).perms;assert(p('admin').certView&&p('admin').certEdit&&!p('master').certView)}
+   const c1=JSON.parse(JSON.stringify((await data(owner)).data));c1.certificates[0].uses[0].amount=2000;await check('/api/data',422,put(owner,(await data(owner)).rev,c1));
+   const c2=JSON.parse(JSON.stringify((await data(owner)).data));c2.certificates.push({...c2.certificates[0],id:'c2',code:'k7m4px'});await check('/api/data',422,put(owner,(await data(owner)).rev,c2));
+   const c3=JSON.parse(JSON.stringify((await data(owner)).data));delete c3.certificates;await check('/api/data',403,put(mc,(await data(owner)).rev,c3));
+   const c4=JSON.parse(JSON.stringify((await data(owner)).data));c4.certificates=[];await check('/api/data',200,put(owner,(await data(owner)).rev,c4));
+   pass('Certificates: need their own right (403 for master, hidden), code unique, usage cannot exceed face value');}
   {const month=d.slice(0,7),want=C.econ(cur.data,month).staff.find(x=>x.id==='ma');assert(want.rate);
    for(const q of ['','&id=ol','&card=ol&staffId=ol']){const [r]=await check('/api/pay?month='+month+q,200,{cookie:mc});assert.deepEqual(r,{pay:want})}
    assert(!/payHistory/.test(JSON.stringify(own.data)));
@@ -146,6 +163,9 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
     await check('/api/data',code,put(mc,v.rev,x));
    }
   }
+  {await set('bookView','bookOwn');const v=await data(mc),x=JSON.parse(JSON.stringify(v.data)),a=x.bookings.find(a=>a.status==='booked'||a.status==='confirmed');
+   const bad=JSON.parse(JSON.stringify(x));bad.bookings.find(y=>y.id===a.id).status='confirmed';bad.bookings.find(y=>y.id===a.id).start+=15;await check('/api/data',403,put(mc,v.rev,bad));
+   a.status='done';await check('/api/data',200,put(mc,v.rev,x));pass('Master with own-only right marks own booking done without edit right');}
   {await set('bookView','bookOwn','bookEdit');const v=await data(mc),open=a=>a.status==='booked'||a.status==='confirmed';
    for(const forge of [a=>a.price=100000,a=>a.duration+=15,a=>a.serviceName='X']){const x=JSON.parse(JSON.stringify(v.data));forge(x.bookings.find(open));await check('/api/data',403,put(mc,v.rev,x))}
    // The browser keeps a client that has just left its view; the next save must still pass.
@@ -196,7 +216,10 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   for(const edit of [d=>d.staff.at(-1).left=C.dateKey(),d=>d.staff.push({...d.staff[0],id:'no-account'})]){const v=await data(hc),x=JSON.parse(JSON.stringify(v.data));edit(x);await check('/api/data',403,put(hc,v.rev,x))}
   {const v=await data(hc),x=JSON.parse(JSON.stringify(v.data));x.staff.at(-1).priority=2;await check('/api/data',403,put(hc,v.rev,x));
    const o=await data(owner),y=JSON.parse(JSON.stringify(o.data));y.staff.find(m=>m.id==='hired').priority=2;await check('/api/data',200,put(owner,o.rev,y));y.staff.find(m=>m.id==='hired').priority=0;await check('/api/data',422,put(owner,(await data(owner)).rev,y));
-   pass('Master priority is set by the owner only and must be 1–99');}
+   pass('Master priority is set by the owner only and must be 1–99');
+   const w=await data(hc),z=JSON.parse(JSON.stringify(w.data));z.staff.at(-1).hidden=true;await check('/api/data',403,put(hc,w.rev,z));
+   const o2=await data(owner),y2=JSON.parse(JSON.stringify(o2.data));y2.staff.find(m=>m.id==='hired').hidden=true;await check('/api/data',200,put(owner,o2.rev,y2));y2.staff.find(m=>m.id==='hired').hidden=false;await check('/api/data',422,put(owner,(await data(owner)).rev,y2));
+   pass('Calendar visibility is set by the owner only');}
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
   cur=await data(owner);const bye=JSON.parse(JSON.stringify(cur.data));bye.staff.find(m=>m.id==='hired').left=C.dateKey();
   await check('/api/data',200,put(owner,cur.rev,bye));
@@ -204,6 +227,44 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert((await data(owner)).data.staff.some(m=>m.id==='hired'&&m.left));
   assert.equal(C.staffShift(bye,'hired',C.add(C.dateKey(),7)),null);
   pass('Dismissal closes the account and keeps the card; only the owner adds or dismisses');}
+ {const T=require('./telegram.cjs'),token='123456789:AAtest_token_for_stub_only_0123456789';
+  const sent=[],real=globalThis.fetch;let code=200;
+  globalThis.fetch=async(u,o)=>{sent.push({u,body:JSON.parse(o.body)});return {ok:code===200,status:code}};
+  try{
+   const prev=C.sample(),next=JSON.parse(JSON.stringify(prev)),m=next.staff[0];m.tgChat='555000111';
+   const day=C.add(C.dateKey(),30),st=C.free(next,m.id,day,60)[0],svc=next.services.find(x=>x.staffIds.includes(m.id));
+   next.bookings.push({id:'tg1',clientId:next.clients[0].id,staffId:m.id,serviceId:svc.id,date:day,start:st,status:'booked',duration:60,price:svc.price,serviceName:svc.name});
+   const cfg={enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}};
+   await T.notify(cfg,prev,next);
+   assert.equal(sent.length,2);assert.equal(sent[0].u,'https://api.telegram.org/bot'+token+'/sendMessage');
+   assert.deepEqual(sent.map(x=>x.body.chat_id).sort(),['-1001234567890','555000111'].sort());
+   assert(sent[0].body.text.includes('Новий запис')&&sent[0].body.text.includes(next.clients[0].name)&&sent[0].body.text.includes(m.name));
+   assert(!sent.some(x=>x.body.text.includes(next.clients[0].phone)||/\d{7}/.test(x.body.text)));
+   sent.length=0;const moved=JSON.parse(JSON.stringify(next));moved.bookings.find(a=>a.id==='tg1').start=st+60;await T.notify({...cfg,events:{...cfg.events,move:false}},next,moved);assert.equal(sent.length,0);
+   await T.notify(cfg,next,moved);assert(sent.length&&sent[0].body.text.includes('перенесено'));
+   sent.length=0;const gone=JSON.parse(JSON.stringify(moved));gone.bookings.find(a=>a.id==='tg1').status='cancelled';await T.notify(cfg,moved,gone);assert(sent[0].body.text.includes('скасовано'));
+   sent.length=0;const sch=JSON.parse(JSON.stringify(gone));sch.staff[0].overrides['2030-01-01']=null;await T.notify(cfg,gone,sch);assert(sent[0].body.text.includes('графік'));
+   sent.length=0;await T.notify({...cfg,enabled:false},prev,next);assert.equal(sent.length,0);
+   code=500;await T.notify(cfg,prev,next);globalThis.fetch=async()=>{throw Error('offline')};await T.notify(cfg,prev,next);
+  }finally{globalThis.fetch=real}
+  pass('Telegram: requests and texts are right, no client phones, errors never throw');
+  await check('/api/telegram',403,{cookie:desk});await check('/api/telegram',403,{...post({},desk),method:'PUT'});await check('/api/telegram',401);
+  await check('/api/telegram',422,{method:'PUT',cookie:owner,data:{enabled:true,token:'bad',chat:'1',events:{}}});
+  const [saved]=await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}}});
+  assert.deepEqual(saved,{enabled:true,hasToken:true,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}});
+  for(const c of [owner,desk]){for(const route of ['/api/data','/api/session','/api/team','/api/audit']){const r=await request(route,{cookie:c});assert(!(await r.text()).includes(token),route)}}
+  assert(!JSON.stringify((await check('/api/telegram',200,{cookie:owner}))[0]).includes(token));
+  await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,chat:'-1001234567890',events:{create:true,move:false,cancel:true,schedule:false}}});
+  await check('/api/telegram/test',403,post({},desk));await check('/api/telegram/test',200,post({},owner));
+  assert.equal(tgLog.at(-1).url,'/bot'+token+'/sendMessage');assert.equal(tgLog.at(-1).body.chat_id,'-1001234567890');
+  let cur2=await data(owner);const day=C.add(C.dateKey(),21),m2=cur2.data.staff.find(x=>x.id==='ma'),st=C.free(cur2.data,'ma',day,60)[0];
+  const nb=JSON.parse(JSON.stringify(cur2.data));nb.bookings.push({id:'tg-e2e',clientId:'n1',staffId:'ma',serviceId:'classic',date:day,start:st,status:'booked',duration:60,price:950,serviceName:'Класичний масаж'});
+  tgLog.length=0;tgStatus=500;await check('/api/data',200,put(owner,cur2.rev,nb));
+  for(let i=0;i<50&&!tgLog.length;i++)await delay(40);
+  assert(tgLog.length&&tgLog[0].body.text.includes('Новий запис')&&!/\d{7}/.test(tgLog[0].body.text));assert((await data(owner)).data.bookings.some(a=>a.id==='tg-e2e'));
+  tgStatus=200;await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,clearToken:true,chat:'',events:{}}});assert.equal((await check('/api/telegram',200,{cookie:owner}))[0].hasToken,false);
+  fs.readFileSync(path.join(dir,'state.json'),'utf8');
+  pass('Telegram: owner-only settings, token never in API responses, Telegram failure does not break saving');}
  const newPassword='reception-changed-135790',change=(current,password)=>post({current,password},desk);
  const [,second]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));
  await check('/api/password',401,post({current:assistantPassword,password:newPassword}));

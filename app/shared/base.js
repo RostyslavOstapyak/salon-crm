@@ -7,7 +7,7 @@ const b=(label,act,val='',classes='')=>'<button type="button" class="btn '+class
 const fmt=n=>n===0?'0 грн':new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format(n)+' грн';
 const dateLabel=d=>new Intl.DateTimeFormat('uk-UA',{weekday:'long',day:'numeric',month:'long'}).format(C.parseDate(d));
 const times=r=>r?C.time(r.from)+' – '+C.time(r.to):'Зачинено';
-const nameOf=(l,id)=>find(l,id)?.name||'—';
+const nameOf=(l,id)=>find(l,id)?.name||find(l,id)?.phone||'—';
 const field=(label,html,full=false)=>'<label class="field'+(full?' full':'')+'">'+label+html+'</label>';
 const input=(name,type,value,extra='')=>'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'>';
 const select=(name,values)=>'<select name="'+name+'">'+values+'</select>';
