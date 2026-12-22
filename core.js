@@ -9,6 +9,16 @@ const id=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.ran
 const min=s=>typeof s==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.slice(0,2))*60+Number(s.slice(3)):NaN;
 const time=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 const phone=s=>{let p=String(s??'').replace(/\D/g,'');return p.length===12&&p.startsWith('38')?p.slice(2):p};
+// Єдиний вигляд +380XXXXXXXXX; нерозпізнане лишається як є. Ключ phone() при цьому не змінюється, тож дублі не з'являються.
+const tel=s=>{const t=String(s??'').trim();if(!/^\+?[\d\s().-]+$/.test(t))return t;const d=t.replace(/\D/g,'');if(t[0]!=='+'&&/^0[1-9]\d{8}$/.test(d))return '+38'+d;if(/^380\d{9}$/.test(d))return '+'+d;return t[0]==='+'?'+'+d:t};
+const telShow=s=>String(s??'').replace(/^\+380(\d\d)(\d{3})(\d\d)(\d\d)$/,'+380 $1 $2 $3 $4');
+// Пошук за номером чи його хвостом; запит з літерами — це ім'я.
+const phoneHas=(stored,q)=>{const d=String(q).replace(/\D/g,'');return !!d&&!/\p{L}/u.test(q)&&(phone(stored).includes(phone(q))||String(stored).replace(/\D/g,'').includes(d))};
+const tidy=s=>{for(const k of ['clients','staff'])if(Array.isArray(s?.[k]))for(const x of s[k])if(typeof x?.phone==='string')x.phone=tel(x.phone);return s};
+// Лише для нового чи зміненого імені: наявні картки valid() не блокує.
+const nameProblem=n=>!String(n??'').trim()||/\p{L}/u.test(n)?'':'Ім’я має містити хоча б одну літеру.';
+const noShows=(s,clientId)=>s.bookings.filter(a=>a.clientId===clientId&&a.status==='noshow').length;
+const noShowLimitOf=s=>s.noShowLimit||2;
 const dateOK=k=>typeof k==='string'&&/^\d{4}-\d\d-\d\d$/.test(k)&&dateKey(parseDate(k))===k;
 const rangeOK=s=>s===null||!!s&&Number.isInteger(s.from)&&Number.isInteger(s.to)&&s.from>=0&&s.to<=1439&&s.to>s.from;
 const shiftOK=s=>rangeOK(s)&&(s===null||s.pause===null||rangeOK(s.pause)&&s.pause.from>=s.from&&s.pause.to<=s.to&&s.pause.to-s.pause.from<s.to-s.from);
@@ -57,7 +67,27 @@ const moveProblem=(s,list)=>{
  }
  return '';
 };
+const why=(s,a)=>{
+ const h=venue(s,a.date),w=staffShift(s,a.staffId,a.date),i=interval(a),span=r=>time(r.from)+'–'+time(r.to);
+ if(!h)return 'салон зачинено';
+ if(i.from<h.from||i.to>h.to)return 'салон зачинено, працює '+span(h);
+ if(!w)return 'майстер не працює';
+ if(i.from<w.from||i.to>w.to)return 'поза зміною, зміна '+span(w);
+ if(w.pause&&overlaps(i,w.pause))return 'перерва '+span(w.pause);
+ const busy=s.bookings.find(b=>b.id!==a.id&&b.date===a.date&&b.staffId===a.staffId&&occupies(b)&&overlaps(i,interval(b)));
+ return busy?'запис '+span(interval(busy)):'';
+};
 const free=(s,m,d,length)=>segments(s,m,d).flatMap(w=>{const out=[];for(let n=Math.ceil(w.from/15)*15;n+length<=w.to;n+=15)if(!slotProblem(s,{staffId:m,date:d,start:n,duration:length}))out.push(n);return out});
+// Найближчі вільні варіанти: ids у порядку пріоритету, after відсікає минулий час першого дня.
+const nearestFree=(s,serviceId,ids,date,after=0,count=3)=>{
+ const v=s.services.find(x=>x.id===serviceId),out=[];
+ for(let i=0;v&&i<30&&out.length<count;i++){
+  const d=add(date,i),all=ids.flatMap(staffId=>free(s,staffId,d,v.duration).filter(n=>i||n>=after).map(start=>({staffId,date:d,start}))).sort((a,b)=>a.start-b.start);
+  // Один варіант на час, а в одного майстра без накладання: три різні пропозиції, а не крок у 15 хвилин.
+  for(const x of all)if(out.length<count&&!out.some(o=>o.date===d&&(o.start===x.start||o.staffId===x.staffId&&Math.abs(o.start-x.start)<v.duration)))out.push(x);
+ }
+ return out;
+};
 const impacted=(s,now=dateKey())=>s.bookings.filter(a=>active(a)&&a.date>=now&&slotProblem(s,a,false));
 const reason=(s,a)=>{if(!venue(s,a.date))return 'Салон у цей день зачинено.';if(!staffShift(s,a.staffId,a.date))return 'Співробітник у цей день не працює.';return slotProblem(s,a,false)};
 const nearest=(list,at)=>list.slice().sort((x,y)=>Math.abs(x-at)-Math.abs(y-at))[0];
@@ -173,9 +203,10 @@ const valid=s=>{
  const defs=(l,max)=>l===undefined||Array.isArray(l)&&l.length<=max&&l.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,40))&&new Set(l.map(x=>x.id)).size===l.length&&new Set(l.map(x=>x.name.trim().toLowerCase())).size===l.length;
  if(!defs(s.clientTags,30)||!defs(s.clientFields,10))return false;
  const tagIds=new Set((s.clientTags||[]).map(x=>x.id)),fieldIds=new Set((s.clientFields||[]).map(x=>x.id));
- if(!s.clients.every(x=>(x.archived===undefined||x.archived===true)&&(x.tags===undefined||Array.isArray(x.tags)&&new Set(x.tags).size===x.tags.length&&x.tags.every(t=>tagIds.has(t)))&&(x.fields===undefined||isObj(x.fields)&&Object.entries(x.fields).every(([k,v])=>fieldIds.has(k)&&str(v,500)))))return false;
+ if(!s.clients.every(x=>(x.archived===undefined||x.archived===true)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=clientNoteMax)&&(x.tags===undefined||Array.isArray(x.tags)&&new Set(x.tags).size===x.tags.length&&x.tags.every(t=>tagIds.has(t)))&&(x.fields===undefined||isObj(x.fields)&&Object.entries(x.fields).every(([k,v])=>fieldIds.has(k)&&str(v,500)))))return false;
  // Розсилки: збережений список клієнтів і текст; відправки немає, доки не підключено канал.
  if(s.mailings!==undefined&&!(Array.isArray(s.mailings)&&s.mailings.length<=1000&&new Set(s.mailings.map(x=>x?.id)).size===s.mailings.length&&s.mailings.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,100)&&dateOK(x.date)&&typeof x.text==='string'&&x.text.length<=mailMax&&Array.isArray(x.clientIds)&&x.clientIds.length<=20000&&new Set(x.clientIds).size===x.clientIds.length&&x.clientIds.every(i=>has(s.clients,i)))))return false;
+ if(s.noShowLimit!==undefined&&!(Number.isInteger(s.noShowLimit)&&s.noShowLimit>=1&&s.noShowLimit<=100))return false;
  if(!certOK(s.certificates,isObj,str)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
  if(s.cardFields!==undefined&&!(Array.isArray(s.cardFields)&&new Set(s.cardFields).size===s.cardFields.length&&s.cardFields.every(k=>Object.hasOwn(cardKeys,k))))return false;
  if(!s.services.every(x=>str(x.name)&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&Number.isFinite(x.price)&&x.price>=0&&Array.isArray(x.staffIds)&&x.staffIds.every(y=>has(s.staff,y))))return false;
@@ -184,14 +215,14 @@ const valid=s=>{
 // Що показувати на картці запису в календарі: ім'я клієнта й майстра є завжди.
 const cardKeys={phone:'Телефон',service:'Послуга',price:'Ціна',status:'Статус',note:'Нотатка'};
 const cardFieldsOf=s=>s.cardFields||['service','status'];
-const mailMax=600;
+const mailMax=600, clientNoteMax=2000;
 // Клієнт потрапляє в розсилку, якщо він не в архіві й має повний номер (10+ цифр).
 const mailable=c=>!c.archived&&phone(c.phone).length>=10;
 const fill=(text,name)=>text.replace(/\{ім['’]я\}/gi,String(name).trim().split(/\s+/)[0]);
 // SMS: кирилиця — 70 символів (67 у частині), латиниця — 160 (153). Рахуємо за найдовшою підстановкою імені.
 const smsInfo=(text,names)=>{const parts=t=>{if(!t)return 0;const u=/[^\x00-\x7f]/.test(t),one=u?70:160,many=u?67:153;return t.length<=one?1:Math.ceil(t.length/many)};return {chars:text.length,parts:Math.max(...(names.length?names:['']).map(n=>parts(fill(text,n))))}};
 const plural=(n,[one,few,many])=>{const m=Math.abs(n)%100,d=m%10;return n+' '+(m>10&&m<20?many:d===1?one:d>1&&d<5?few:many)};
-return {mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
+return {clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

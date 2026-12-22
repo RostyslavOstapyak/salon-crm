@@ -11,7 +11,7 @@ function gaps(w,list){
 function myDay(id,now){
  const w=C.staffShift(S,id,now),list=S.bookings.filter(a=>a.staffId===id&&a.date===now&&a.status!=='cancelled').sort((a,b)=>a.start-b.start),clash=C.impacted(S);
  const clock=new Date(),mins=clock.getHours()*60+clock.getMinutes(),next=list.find(a=>C.active(a)&&a.start+a.duration>mins);
- const who=a=>(can('clientView')?esc(nameOf(S.clients,a.clientId))+(find(S.clients,a.clientId)?.phone?' · <a href="tel:'+esc(find(S.clients,a.clientId).phone)+'">'+esc(find(S.clients,a.clientId).phone)+'</a>':''):'Клієнт')+' · '+esc(a.serviceName);
+ const who=a=>(can('clientView')?esc(nameOf(S.clients,a.clientId))+(find(S.clients,a.clientId)?.phone?' · <a href="tel:'+esc(find(S.clients,a.clientId).phone)+'">'+esc(C.telShow(find(S.clients,a.clientId).phone))+'</a>':''):'Клієнт')+' · '+esc(a.serviceName);
  const btns=a=>C.active(a)?'<span class="my-acts">'+b('Виконано','set-status',a.id+'|done','primary')+b('Не прийшов','set-status',a.id+'|noshow')+'</span>':'';
  const row=a=>'<div class="my-visit"><strong>'+C.time(a.start)+'–'+C.time(a.start+a.duration)+'</strong><span>'+who(a)+'</span>'+(clash.some(x=>x.id===a.id)?'<span class="badge bad">конфлікт</span>':status(a))+btns(a)+'</div>';
  const free=w?gaps(w,list).map(g=>'<div class="my-gap">Вікно '+C.time(g.from)+'–'+C.time(g.to)+'</div>'):[];

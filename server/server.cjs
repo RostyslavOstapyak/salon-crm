@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),https=require('node:https'),crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const derive=promisify(crypto.scrypt);
-const Core=require('../core.js'),Telegram=require('./telegram.cjs');
+const Core=require('../core.js'),Telegram=require('./telegram.cjs'),Monitor=require('./monitor.cjs');
 const root=__dirname, web=path.join(root,'..'), directory=path.resolve(process.env.SALON_DATA_DIR||path.join(root,'server-data'));
 const host=process.env.SALON_HOST||'127.0.0.1',port=Number(process.env.SALON_PORT||8768);
 const tls=Boolean(process.env.SALON_TLS_CERT&&process.env.SALON_TLS_KEY);
@@ -30,6 +30,8 @@ let state=fs.existsSync(file)?json(file):{rev:0,data:Core.empty(),users:[],audit
 if(!Number.isSafeInteger(state.rev)||!Core.valid(state.data)||!Array.isArray(state.users)||!Array.isArray(state.audit))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 state.roles??=Core.defaultRoles();
 state.telegram??=Telegram.defaults();
+state.telemetry??=Monitor.defaults();
+Core.tidy(state.data);
 for(const u of state.users)if(u.role==='reception')u.role='admin';
 for(const r of state.roles){r.perms.mailing??=false;r.perms.certView??=r.id==='admin';r.perms.certEdit??=r.id==='admin'}
 if(!Core.validRoles(state.roles))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
@@ -56,6 +58,7 @@ function changes(prev,next){
  if(!same(prev.hours,next.hours))add('schedule','Змінено години салону');
  if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну');
  if(!same([prev.clientTags,prev.clientFields],[next.clientTags,next.clientFields]))add('clients','Змінено теги та поля клієнтів');
+ if(prev.noShowLimit!==next.noShowLimit)add('clients','Змінено поріг неявок');
  if(!same(prev.cardFields,next.cardFields))add('bookings','Змінено вміст картки запису в календарі');
  return out;
 }
@@ -68,10 +71,29 @@ function commit(n,by,event,items=[]){
  const stamp=new Date().toISOString().replace(/[:.]/g,'-');
  const backup='snapshot-'+stamp+'-'+crypto.randomBytes(4).toString('hex')+'.json';
  atomic(path.join(backupDir,backup),JSON.stringify(state));
- atomic(file,JSON.stringify(n));state=n;
+ const text=JSON.stringify(n);atomic(file,text);state=n;size=Buffer.byteLength(text);
  try{const files=fs.readdirSync(backupDir).filter(x=>/^snapshot-[\dTA-Z-]+-[\da-f]{8}\.json$/.test(x)).sort().reverse();for(const name of files.slice(40))fs.unlinkSync(path.join(backupDir,name))}catch(e){console.error('Backup retention:',e.code)}
 }
-const sessions=new Map(), failures=new Map(), expiry=8*3600000;
+let size=fs.statSync(file).size;
+const stats=()=>({size,clients:state.data.clients.length,bookings:state.data.bookings.length,avgMs:Monitor.average(),samples:Monitor.samples()});
+// Alert times are saved without a snapshot: the salon data does not change.
+function checkHealth(){
+ const c=state.telemetry,token=state.telegram.token,now=Date.now(),s=stats();
+ if(!token||!c.chat)return;
+ const kinds=Monitor.due(c,s,now);if(!kinds.length)return;
+ for(const k of kinds){
+  c.alerts[k]=now;
+  // A failed send is retried in an hour.
+  Telegram.send(token,c.chat,Monitor.text(k,c,s)).catch(e=>{console.error('Telegram:',e.status||e.code||e.name);state.telemetry.alerts[k]=now-23*3600000});
+ }
+ try{atomic(file,JSON.stringify(state))}catch(e){console.error('Telemetry:',e.code)}
+}
+// Sessions live on disk by token hash only, so they survive a restart.
+const sessions=new Map(), failures=new Map(), expiry=8*3600000, longExpiry=30*86400000;
+const sessionFile=path.join(directory,'sessions.json'),digest=t=>crypto.createHash('sha256').update(t).digest('hex');
+try{for(const [k,v] of Object.entries(json(sessionFile)))if(v.until>Date.now()&&state.users.some(u=>u.name===v.name&&u.enabled))sessions.set(k,v)}catch(e){if(e.code!=='ENOENT')console.error('Sessions:',e.code||e.name)}
+const saveSessions=()=>atomic(sessionFile,JSON.stringify(Object.fromEntries(sessions)));
+function dropSessions(name){let n=0;for(const [k,v] of sessions)if(v.name===name){sessions.delete(k);n++}if(n)saveSessions()}
 const prune=setInterval(()=>{const now=Date.now();for(const [k,v] of sessions)if(v.until<=now)sessions.delete(k);for(const [k,v] of failures)if(v.until<=now)failures.delete(k)},90000);prune.unref();
 const username=x=>String(x||'').trim().toLowerCase();
 const checkName=x=>/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(x);
@@ -91,8 +113,11 @@ function checkFree(name){
 const cookieName=tls?'__Host-salon':'salon';
 function cookie(token,age){return cookieName+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(tls?'; Secure':'')}
 function tokenFor(req){return (req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.slice(cookieName.length+1)||''}
-function userFor(req){const s=sessions.get(tokenFor(req));return s&&s.until>Date.now()?state.users.find(u=>u.name===s.name&&u.enabled):null}
-function session(req,res,u){const old=tokenFor(req);if(old)sessions.delete(old);const key=crypto.randomBytes(32).toString('hex');sessions.set(key,{name:u.name,until:Date.now()+expiry});res.setHeader('Set-Cookie',cookie(key,expiry/1000));return publicUser(u)}
+const sessionFor=req=>sessions.get(digest(tokenFor(req)));
+function userFor(req){const s=sessionFor(req);return s&&s.until>Date.now()?state.users.find(u=>u.name===s.name&&u.enabled):null}
+function session(req,res,u,remember=false){const age=remember?longExpiry:expiry,key=crypto.randomBytes(32).toString('hex');sessions.delete(digest(tokenFor(req)));sessions.set(digest(key),{name:u.name,until:Date.now()+age,remember});saveSessions();res.setHeader('Set-Cookie',cookie(key,age/1000));return publicUser(u)}
+// A remembered device stays signed in while it is used; written at most once a day.
+function renew(req,res){const s=sessionFor(req);if(!s?.remember||s.until-Date.now()>longExpiry-86400000)return;s.until=Date.now()+longExpiry;saveSessions();res.setHeader('Set-Cookie',cookie(tokenFor(req),longExpiry/1000))}
 const permsOf=who=>who.role==='owner'?Object.fromEntries(Core.permKeys.map(k=>[k,k!=='bookOwn'])):state.roles.find(r=>r.id===who.role)?.perms||{};
 const cardOf=(data,who)=>data.staff.find(m=>m.login===who.name)?.id||'';
 const publicUser=who=>({name:who.name,role:who.role,perms:permsOf(who),card:cardOf(state.data,who)});
@@ -110,8 +135,11 @@ function verifyOrigin(req){
  if(!matching||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail(403,'Запит не з цього сайту.');
 }
 async function body(req){
+ // Response time is measured from here, without the upload itself.
+ const done=()=>{req.readAt=performance.now()};
  if(Number(req.headers['content-length']||0)>8000000)fail(413,'Занадто великий запит.');
  const chunks=[];let total=0;for await(const chunk of req){total+=chunk.length;if(total>8000000)fail(413,'Занадто великий запит.');chunks.push(chunk)}
+ done();
  let b;try{b=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{fail(400,'Некоректні дані.')}
  if(!b||typeof b!=='object'||Array.isArray(b))fail(400,'Некоректні дані.');return b;
 }
@@ -138,7 +166,7 @@ function visible(data,who){
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
 function merge(data,who,sent){
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
- if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields'].every(k=>same(seen[k],sent[k])))deny();
+ if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields','noShowLimit'].every(k=>same(seen[k],sent[k])))deny();
  const apply=(key,change,unchanged=()=>false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
@@ -196,6 +224,7 @@ function checkCalendar(next,prev){
  }
 }
 async function route(req,res){
+ const started=performance.now();
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
  if(tls)res.setHeader('Strict-Transport-Security','max-age=31536000');
@@ -203,46 +232,54 @@ async function route(req,res){
   if(!allowedHost.has(String(req.headers.host||'').toLowerCase()))fail(421,'Адреса сервера не збігається.');
   const u=new URL(req.url,origin),p=u.pathname,method=req.method;
   if(method==='GET'&&Object.hasOwn(staticFiles,p)){const [n,t]=staticFiles[p];let v=fs.readFileSync(n);if(p==='/')v=v.toString('utf8').replaceAll('<script defer src="app/','<script type="text/plain" data-src="app/').replace('src="core.js"></script>','src="core.js"></script><script defer src="server-ui.js"></script>');res.writeHead(200,{'Content-Type':t});return res.end(v)}
-  if(method==='GET'&&p==='/api/session'){const who=userFor(req);return respond(res,200,{setup:!state.users.length,user:who?publicUser(who):null})}
+  if(p==='/api/data')res.on('finish',()=>{if(res.statusCode===200)Monitor.sample(performance.now()-(req.readAt||started));checkHealth()});
+  if(method==='GET'&&p==='/api/session'){const who=userFor(req);if(who)renew(req,res);return respond(res,200,{setup:!state.users.length,user:who?publicUser(who):null})}
   if(!p.startsWith('/api/'))fail(404,'Не знайдено.');
   const mut=method==='POST'||method==='PUT';
   if(mut)verifyOrigin(req);
   const ip=req.socket.remoteAddress;
-  const limit=()=>{const x=failures.get(ip);if(x&&x.until>Date.now()&&x.n>=8)fail(429,'Забагато спроб. Зачекайте 10 хвилин.')};
-  const mark=()=>{const x=failures.get(ip);failures.set(ip,x&&x.until>Date.now()?{...x,n:x.n+1}:{n:1,until:Date.now()+600000})};
+  // 5 misses for one login, or 30 from one address, pause for 10 minutes. Counted before hashing, so parallel guesses cannot slip through.
+  const attempt=name=>{
+   const now=Date.now(),pair=ip+'|'+name.slice(0,32),live=k=>{const x=failures.get(k);return x&&x.until>now?x:null};
+   const one=live(pair),all=live(ip);
+   if(one?.n>=5||all?.n>=30)fail(429,'Забагато спроб. Зачекайте 10 хвилин.');
+   failures.set(pair,{n:(one?.n||0)+1,until:now+600000});failures.set(ip,{n:(all?.n||0)+1,until:all?.until||now+600000});
+   return ()=>{failures.delete(pair);const x=failures.get(ip);if(x)x.n--};
+  };
   if(method==='POST'&&(p==='/api/login'||p==='/api/setup')){
-   limit();
-   const b=await body(req);const name=username(b.name);
+   const b=await body(req);const name=username(b.name),passed=attempt(name);
    if(p==='/api/setup'){
     if(state.users.length)fail(409,'Власник уже налаштований.');
-    if(!setupCode||typeof b.code!=='string'||!/^[a-f0-9]{36}$/.test(b.code)||b.code.length!==setupCode.length||!crypto.timingSafeEqual(Buffer.from(b.code,'utf8'),Buffer.from(setupCode,'utf8'))){mark();fail(403,'Неправильний код налаштування.')}
+    if(!setupCode||typeof b.code!=='string'||!/^[a-f0-9]{36}$/.test(b.code)||b.code.length!==setupCode.length||!crypto.timingSafeEqual(Buffer.from(b.code,'utf8'),Buffer.from(setupCode,'utf8'))){fail(403,'Неправильний код налаштування.')}
     if(!checkName(name)||!longEnough(b.password))fail(422,'Логін: 3–32 латинські символи; пароль: не менше 12 символів.');
     const owner=await account(name,b.password,'owner');
     if(state.users.length)fail(409,'Власник уже налаштований.');
     commit({...state,users:[owner]},name,'owner-created');
     setupCode='';try{fs.unlinkSync(setupFile)}catch{}
-    failures.delete(ip);return respond(res,201,session(req,res,owner));
+    passed();return respond(res,201,session(req,res,owner));
    }
    const x=state.users.find(v=>v.name===name&&v.enabled);
-   if(typeof b.password!=='string'||b.password.length>160){mark();fail(401,'Невірний логін або пароль.')}
+   if(typeof b.password!=='string'||b.password.length>160)fail(401,'Невірний логін або пароль.');
    const h=await derive(b.password,x?.salt||'fixed-unmatched-salon-login',64);
-   if(!x||!crypto.timingSafeEqual(h,Buffer.from(x.hash,'hex'))||!state.users.find(u=>u.name===x.name&&u.enabled&&u.hash===x.hash)){mark();fail(401,'Невірний логін або пароль.')}
-   failures.delete(ip);return respond(res,200,session(req,res,x));
+   if(!x||!crypto.timingSafeEqual(h,Buffer.from(x.hash,'hex'))||!state.users.find(u=>u.name===x.name&&u.enabled&&u.hash===x.hash))fail(401,'Невірний логін або пароль.');
+   passed();return respond(res,200,session(req,res,x,b.remember===true));
   }
   const who=userFor(req);if(!who)fail(401,'Потрібно увійти.');
-  if(method==='POST'&&p==='/api/logout'){sessions.delete(tokenFor(req));res.setHeader('Set-Cookie',cookie('',0));return respond(res,200,{ok:true})}
+  renew(req,res);
+  if(method==='POST'&&p==='/api/logout-all'){dropSessions(who.name);res.setHeader('Set-Cookie',cookie('',0));return respond(res,200,{ok:true})}
+  if(method==='POST'&&p==='/api/logout'){sessions.delete(digest(tokenFor(req)));saveSessions();res.setHeader('Set-Cookie',cookie('',0));return respond(res,200,{ok:true})}
   if(method==='POST'&&p==='/api/password'){
-   limit();
-   const b=await body(req);
-   if(typeof b.current!=='string'||b.current.length>160||!crypto.timingSafeEqual(await derive(b.current,who.salt,64),Buffer.from(who.hash,'hex'))){mark();fail(403,'Поточний пароль неправильний.')}
+   const b=await body(req),passed=attempt(who.name);
+   if(typeof b.current!=='string'||b.current.length>160||!crypto.timingSafeEqual(await derive(b.current,who.salt,64),Buffer.from(who.hash,'hex')))fail(403,'Поточний пароль неправильний.');
+   passed();
    if(!longEnough(b.password))fail(422,'Новий пароль: від 12 до 160 символів.');
    if(b.password===b.current)fail(422,'Новий пароль має відрізнятися від поточного.');
    const {salt,hash}=await account(who.name,b.password,who.role);
    // The account may have been disabled or changed while the hash was computed.
    if(userFor(req)?.hash!==who.hash)fail(401,'Потрібно увійти.');
+   const remember=sessionFor(req)?.remember;dropSessions(who.name);
    commit({...state,users:state.users.map(x=>x.name===who.name?{...x,salt,hash}:x)},who.name,'password-changed');
-   for(const [key,v] of sessions)if(v.name===who.name)sessions.delete(key);
-   failures.delete(ip);session(req,res,who);return respond(res,200,{ok:true});
+   session(req,res,who,remember);return respond(res,200,{ok:true});
   }
   if(method==='GET'&&p==='/api/data')return respond(res,200,{rev:state.rev,data:visible(state.data,who),user:publicUser(who)});
   // Own pay only: the card comes from the session, never from the request.
@@ -265,6 +302,8 @@ async function route(req,res){
    let next=b.data;
    if(who.role!=='owner')next=merge(state.data,who,b.data);
    checkCalendar(next,state.data);
+   // Відновлення копії власником не чіпає старі імена; усе інше нове чи змінене перевіряється.
+   if(!(b.restore===true&&who.role==='owner')){const was=new Map(state.data.clients.map(c=>[c.id,c.name]));for(const c of next.clients){const p=c.name!==was.get(c.id)&&Core.nameProblem(c.name);if(p)fail(400,p)}}
    const items=changes(state.data,next);
    let users=state.users;
    if(person){
@@ -278,9 +317,9 @@ async function route(req,res){
    items.push(...closed.map(n=>({type:'accounts',text:'Відключено акаунт: '+n})));
    if(!person&&!closed.length&&same(state.data,next))return respond(res,200,{rev:state.rev});
    const before=state.data;
+   closed.forEach(dropSessions);
    commit({...state,rev:state.rev+1,data:next,users},who.name,'calendar-update',items);
    Telegram.notify(state.telegram,before,next);
-   for(const [key,v] of sessions)if(closed.includes(v.name))sessions.delete(key);
    return respond(res,200,{rev:state.rev});
   }
   if(who.role!=='owner')fail(403,'Доступно лише власнику.');
@@ -295,6 +334,29 @@ async function route(req,res){
   if(p==='/api/telegram/test'&&method==='POST'){
    const c=state.telegram;if(!c.token||!c.chat)fail(422,'Спершу збережіть токен і чат.');
    try{await Telegram.send(c.token,c.chat,'✅ Тестове повідомлення з Salon CRM')}catch(e){console.error('Telegram:',e.status||e.code||e.name);fail(502,'Telegram не прийняв повідомлення. Перевірте токен, чат і що бот доданий у чат.')}
+   return respond(res,200,{ok:true});
+  }
+  if(p==='/api/monitor'&&(method==='GET'||method==='PUT')){
+   if(method==='PUT'){
+    const cfg=Monitor.merge(state.telemetry,await body(req));if(!cfg)fail(422,'Перевірте пороги та ідентифікатор чату.');
+    commit({...state,telemetry:cfg},who.name,'monitor-updated',[{type:'accounts',text:'Змінено налаштування стеження за сервером'}]);
+    checkHealth();
+   }
+   const {chat,limitMB,limitMs}=state.telemetry,s=stats();
+   return respond(res,200,{...s,chat,limitMB,limitMs,over:Monitor.over(state.telemetry,s),hasToken:Boolean(state.telegram.token)});
+  }
+  if(method==='POST'&&(p==='/api/team/password'||p==='/api/team/logout')){
+   const b=await body(req),name=username(b.name),find=()=>state.users.find(u=>u.name===name&&u.role!=='owner'&&u.enabled);
+   if(!find())fail(404,'Активний акаунт не знайдено.');
+   let change={},event='team-sessions-closed',text='Закрито всі входи акаунта: '+name;
+   if(p==='/api/team/password'){
+    if(!longEnough(b.password))fail(422,'Новий пароль: від 12 до 160 символів.');
+    const {salt,hash}=await account(name,b.password,find().role);change={salt,hash};
+    if(!userFor(req))fail(401,'Потрібно увійти.');if(!find())fail(404,'Активний акаунт не знайдено.');
+    event='team-password-reset';text='Призначено новий пароль акаунту: '+name;
+   }
+   dropSessions(name);
+   commit({...state,users:state.users.map(a=>a.name===name?{...a,...change}:a)},who.name,event,[{type:'accounts',text}]);
    return respond(res,200,{ok:true});
   }
   if(method==='PUT'&&p==='/api/roles'){
@@ -322,8 +384,8 @@ async function route(req,res){
   if(method==='POST'&&p==='/api/team/disable'){
    const b=await body(req), name=username(b.name),x=state.users.find(u=>u.name===name&&u.role!=='owner'&&u.enabled);
    if(!x)fail(404,'Активний акаунт не знайдено.');
+   dropSessions(name);
    commit({...state,users:state.users.map(a=>a.name===name?{...a,enabled:false}:a)},who.name,'team-account-disabled',[{type:'accounts',text:'Відключено акаунт: '+name}]);
-   for(const [key,v] of sessions)if(v.name===name)sessions.delete(key);
    return respond(res,200,{ok:true});
   }
   fail(404,'Не знайдено.');

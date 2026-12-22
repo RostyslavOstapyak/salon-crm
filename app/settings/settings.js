@@ -9,6 +9,9 @@ const defKinds=[['clientTags','tag','Теги','Новий тег',30],['clientF
 function clientDefs(){
  return panel('<h2>Картка клієнта</h2><p class="sub">Ім’я й телефон є завжди. Теги та власні поля заповнюють у картці клієнта; за тегами можна фільтрувати список.</p><form data-form="client-defs">'+defKinds.map(([key,k,title,add])=>'<fieldset><legend>'+title+'</legend>'+(S[key]||[]).map(d=>'<div class="def-row">'+input(k+'-'+d.id,'text',d.name,'maxlength="40" aria-label="'+title+': назва"')+'<label class="works"><input type="checkbox" name="del-'+k+'-'+esc(d.id)+'"> Видалити</label></div>').join('')+'<div class="def-row">'+input('new-'+k,'text','','maxlength="40" placeholder="'+add+'" aria-label="'+add+'"')+'</div></fieldset>').join('')+saveButton()+'</form>');
 }
+function noShowPanel(){
+ return panel('<h2>Неявки</h2><p class="sub">Позначка «Неявок» біля клієнта стає червоною, коли неявок не менше порога.</p><form data-form="noshow-limit">'+field('Поріг',input('limit','number',C.noShowLimitOf(S),'min="1" max="100" step="1" required inputmode="numeric"'))+saveButton()+'</form>');
+}
 function cardPanel(){
  const on=C.cardFieldsOf(S);
  return panel('<h2>Картка запису в календарі</h2><p class="sub">Ім’я клієнта й майстра видно завжди. Телефон і ціну бачать лише ті, хто має до них доступ.</p><form data-form="card-fields"><div class="checklist">'+Object.entries(C.cardKeys).map(([k,t])=>'<label><input type="checkbox" name="cf" value="'+k+'" '+(on.includes(k)?'checked':'')+'> '+t+'</label>').join('')+'</div>'+saveButton()+'</form>');
@@ -17,8 +20,20 @@ const tgEvents=[['create','Новий запис'],['move','Перенесенн
 function telegramPanel(){
  return panel('<h2>Сповіщення в Telegram</h2><p class="sub">Бот пише в чат чи канал команди, коли в календарі щось змінюється. У повідомленнях лише ім’я клієнта, послуга, час і майстер. Працівник може отримувати свої сповіщення особисто: id чату додається в його картці в «Команді».</p><div id="tg" class="stack"><label class="works"><input type="checkbox" name="enabled"> Сповіщення увімкнено</label>'+field('Токен бота',input('token','password','','autocomplete="off" maxlength="80" placeholder="від @BotFather"')+'<span class="sub" id="tg-token"></span>')+field('Чат або канал',input('chat','text','','maxlength="40" placeholder="-1001234567890 або @канал"')+'<span class="sub">Додайте бота в чат (для каналу — адміністратором). Id чату можна дізнатися в @userinfobot або @RawDataBot.</span>')+'<fieldset><legend>Які події надсилати</legend><div class="checklist">'+tgEvents.map(([k,t])=>'<label><input type="checkbox" name="ev-'+k+'"> '+t+'</label>').join('')+'</div></fieldset><p class="sub">Щоб працівник отримував особисті повідомлення, він має відкрити бота й натиснути «Start», інакше Telegram не дозволить боту писати йому.</p><div class="error" role="alert"></div><div class="actions">'+b('Зберегти','tg-save','','primary')+b('Надіслати тестове повідомлення','tg-test')+b('Видалити токен','tg-clear','','danger')+'</div></div>');
 }
+function monitorPanel(){
+ return panel('<h2>Стан сервера</h2><p class="sub">Коли база стає завеликою чи сервер відповідає повільно, бот (токен вище) пише власнику, не частіше разу на добу. Понад 8 МБ зміни перестають зберігатися.</p><div id="mon" class="stack"><p id="mon-now" role="status"></p>'+field('Чат власника',input('chat','text','','maxlength="40" placeholder="ваш id з @userinfobot"')+'<span class="sub">Ваш особистий чат, а не чат команди. Спершу напишіть боту «Start».</span>')+'<div class="form-grid">'+field('Поріг розміру, МБ',input('limitMB','number','','min="0.01" max="1000" step="any"'))+field('Поріг відповіді, мс',input('limitMs','number','','min="1" max="60000" step="any"'))+'</div><div class="error" role="alert"></div><div class="actions">'+b('Зберегти','mon-save','','primary')+'</div></div>');
+}
+function showMonitor(box,m){
+ for(const k of ['chat','limitMB','limitMs'])box.querySelector('[name='+k+']').value=m[k];
+ box.querySelector('#mon-now').textContent='База: '+(m.size/1048576).toFixed(2)+' МБ'+(m.over.size?' (понад поріг)':'')+' · записів: '+m.bookings+' · клієнтів: '+m.clients+' · відповідь: '+(m.samples?m.avgMs+' мс':'ще не заміряно')+(m.over.slow?' (повільно)':'')+(m.chat&&!m.hasToken?' · без токена бота повідомлення не надсилаються':'');
+}
+async function mountMonitor(){
+ const box=document.querySelector('#mon');if(!box)return;
+ try{showMonitor(box,await window.SalonServer.api('/api/monitor'))}catch(e){box.querySelector('.error').textContent=e.message}
+}
 async function mountTelegram(){
  const box=document.querySelector('#tg');if(!box||!window.SalonServer?.api)return;
+ mountMonitor();
  try{const c=await window.SalonServer.api('/api/telegram');
   box.querySelector('[name=enabled]').checked=c.enabled;box.querySelector('[name=chat]').value=c.chat;
   for(const [k] of tgEvents)box.querySelector('[name=ev-'+k+']').checked=c.events[k];
@@ -38,11 +53,12 @@ function settings(){
  const shiftPanel=panel('<h2>Стандартна робоча зміна</h2><p class="sub">Графік нових співробітників і норма в «Економіці»: '+hoursText(perWeek)+' на тиждень.</p><form data-form="shift"><fieldset><legend>Робочі дні</legend><div class="checklist">'+C.DAYS.map((d,i)=>'<label><input type="checkbox" name="day" value="'+i+'" '+(sh.days[i]?'checked':'')+'> '+d+'</label>').join('')+'</div></fieldset><div class="form-grid">'+field('Початок',input('from','time',C.time(sh.from),'required'))+field('Кінець',input('to','time',C.time(sh.to),'required'))+field('Перерва з',input('pauseFrom','time',sh.pause?C.time(sh.pause.from):''))+field('Перерва до',input('pauseTo','time',sh.pause?C.time(sh.pause.to):''))+'</div>'+saveButton()+'</form>');
  const backup=panel('<h2>Резервна копія</h2><p class="sub">'+(server?'Сервер автоматично зберігає попередні версії. ':'Зміни зберігаються в цьому браузері, без сервера. ')+'Експорт дає змогу перенести або відновити дані. Файл може містити телефони клієнтів.</p><div class="actions">'+b('Експорт JSON','export','','primary')+'<label class="btn" for="restore">Відновити JSON</label><input id="restore" type="file" accept=".json,application/json" hidden></div>');
  const danger=panel('<h2>'+(S.demo?'Почати з чистої бази':'Очистити робочу базу')+'</h2><p class="sub">Це видалить графіки, клієнтів, візити й послуги. За потреби спочатку зробіть експорт.</p>'+b('Очистити базу','reset','','danger'),'danger-zone');
- const tabs=[['salon','Салон',named+hours+shiftPanel+cardPanel()],['clients','Клієнти',clientDefs()],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),...(server&&isOwner()?[['notify','Сповіщення',telegramPanel()]]:[]),['data','Дані',backup+danger]];
+ const tabs=[['salon','Салон',named+hours+shiftPanel+cardPanel()],['clients','Клієнти',clientDefs()+noShowPanel()],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),...(server&&isOwner()?[['notify','Сповіщення',telegramPanel()+monitorPanel()]]:[]),['data','Дані',backup+danger]];
  return head('Налаштування','Салон, '+(server?'команда й доступ, ':'')+'дані.')+'<div class="settings-tabs" role="group" aria-label="Підрозділи налаштувань">'+tabs.map(([id,title])=>'<button type="button" class="btn" data-act="settings-tab" data-id="'+id+'" aria-pressed="'+(id===settingsTab)+'">'+title+'</button>').join('')+'</div>'+tabs.map(([id,,body])=>'<div class="settings-pane" data-pane="'+id+'"'+(id===settingsTab?'':' hidden')+'>'+body+'</div>').join('');
 }
 forms['salon-name']=(fd,next)=>{const n=String(fd.get('name')).trim();if(n)next.salonName=n;else delete next.salonName};
 forms['hours']=(fd,next,id)=>{const was={...next};next.hours=C.DAYS.map((_,i)=>getRange(fd,i,false));Object.assign(next,C.keepSchedule(was,next,'hours',today()))};
+forms['noshow-limit']=(fd,next)=>{const n=Number(fd.get('limit'));if(!Number.isInteger(n)||n<1||n>100)throw Error('Поріг: ціле число від 1 до 100.');next.noShowLimit=n};
 forms['card-fields']=(fd,next)=>{next.cardFields=Object.keys(C.cardKeys).filter(k=>fd.getAll('cf').includes(k))};
 forms['shift']=(fd,next,id)=>{const days=C.DAYS.map((_,i)=>fd.getAll('day').includes(String(i))),from=C.min(fd.get('from')),to=C.min(fd.get('to')),pf=fd.get('pauseFrom'),pt=fd.get('pauseTo'),pause=pf||pt?{from:C.min(pf),to:C.min(pt)}:null;if(!days.some(Boolean)||!C.shiftOK(C.row(from,to,pause)))throw Error('Вкажіть робочі дні, початок раніше кінця й перерву всередині зміни.');next.shift={days,from,to,pause}};
 forms['client-defs']=(fd,next)=>{
@@ -62,6 +78,8 @@ Object.assign(actions,{
  'tg-save':async()=>{await tgSave(false);notify('Налаштування сповіщень збережено.')},
  'tg-clear':async()=>{await tgSave(true);notify('Токен видалено.')},
  'tg-test':async()=>{await tgSave(false);await window.SalonServer.api('/api/telegram/test','POST');notify('Тестове повідомлення надіслано.')},
+ 'mon-save':async()=>{const box=document.querySelector('#mon'),er=box.querySelector('.error'),val=n=>box.querySelector('[name='+n+']').value;er.textContent='';
+  try{showMonitor(box,await window.SalonServer.api('/api/monitor','PUT',{chat:val('chat'),limitMB:val('limitMB'),limitMs:val('limitMs')}));notify('Налаштування стеження збережено.')}catch(e){er.textContent=e.message}},
  'settings-tab':(id,btn)=>{settingsTab=id;for(const x of btn.parentElement.children)x.setAttribute('aria-pressed',x===btn);for(const x of app.querySelectorAll('[data-pane]'))x.hidden=x.dataset.pane!==id},
  'export':()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));const l=document.createElement('a');l.href=u;l.download='salon-crm-'+today()+'.json';l.click();setTimeout(()=>URL.revokeObjectURL(u),1000)},
  'reset':()=>openDialog('Очистити базу?','<p>Всі локальні записи буде видалено. Резервна копія дозволить їх відновити.</p><div class="form-actions">'+b('Назад','close')+b('Так, очистити','reset-confirm','','danger')+'</div>'),
@@ -70,6 +88,6 @@ Object.assign(actions,{
 });
 document.addEventListener('change',async e=>{
  if(e.target.id==='restore'&&e.target.files[0]){
-  try{const file=e.target.files[0];if(file.size>8000000)throw Error('Файл завеликий.');const next=JSON.parse(await file.text());if(!C.valid(next))throw Error('Це не резервна копія Salon CRM або файл пошкоджено.');if(!confirm('Замінити поточну базу цією копією?'))return;if(window.SalonServer)await saveServer(next);else save(next);render();notify('Дані відновлено.')}catch(er){notify(er.message)}finally{e.target.value=''}
+  try{const file=e.target.files[0];if(file.size>8000000)throw Error('Файл завеликий.');const next=JSON.parse(await file.text());if(!C.valid(next))throw Error('Це не резервна копія Salon CRM або файл пошкоджено.');if(!confirm('Замінити поточну базу цією копією?'))return;C.tidy(next);if(window.SalonServer){window.SalonServer.restoring=true;await saveServer(next)}else save(next);render();notify('Дані відновлено.')}catch(er){notify(er.message)}finally{e.target.value=''}
  }
 });

@@ -88,6 +88,24 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
   assert.deepEqual((await data(owner)).data.clients[0].tags,['vip']);
   pass('Only the owner defines client tags and fields; values need client rights and stay hidden without them');}
+ {const copy=v=>JSON.parse(JSON.stringify(v));
+  const attempt=async(who,code,change,extra={})=>{const v=await data(who),x=copy(v.data);change(x);return check('/api/data',code,{method:'PUT',data:{rev:v.rev,data:x,...extra},cookie:who})};
+  await attempt(desk,400,d=>d.clients.push({id:'bad',name:'123',phone:''}));
+  await attempt(owner,400,d=>d.clients[0].name='?!');
+  await attempt(desk,403,d=>d.noShowLimit=5);
+  await attempt(owner,422,d=>d.noShowLimit=0);
+  await attempt(owner,200,d=>d.noShowLimit=3);
+  await attempt(owner,422,d=>d.clients[0].note='x'.repeat(2001));
+  await attempt(desk,200,d=>d.clients[0].note='Алергія на олію');
+  await attempt(desk,200,d=>d.clients.push({id:'nm',name:'Ян 2',phone:'+380501230000'}));
+  await attempt(desk,400,d=>d.clients.push({id:'old',name:'555',phone:''}),{restore:true});
+  await attempt(owner,200,d=>d.clients.push({id:'old',name:'555',phone:''}),{restore:true});
+  await attempt(owner,200,d=>d.clients.find(c=>c.id==='old').note='Старе ім’я не блокує');
+  await check('/api/team/role',200,post({name:'reception',role:'cleaner'},owner));
+  assert(!/Алергія|Старе ім/.test(JSON.stringify((await data(desk)).data)));
+  await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
+  await attempt(owner,200,d=>{d.clients=d.clients.filter(c=>!['nm','old'].includes(c.id));delete d.noShowLimit});
+  pass('Client name, note and no-show limit are checked by the server');}
  {const cur=await data(owner),t=JSON.parse(JSON.stringify(cur.data));t.cardFields=['phone','note'];
   await check('/api/data',403,put(desk,cur.rev,t));await check('/api/data',200,put(owner,cur.rev,t));
   for(const bad of [['nope'],['phone','phone'],'phone']){const v=await data(owner),x=JSON.parse(JSON.stringify(v.data));x.cardFields=bad;await check('/api/data',422,put(owner,v.rev,x))}
@@ -176,6 +194,13 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   const end=await data(owner);assert(end.data.staff.length===cur.data.staff.length&&end.data.bookings.length===cur.data.bookings.length&&end.data.clients.length===cur.data.clients.length+1);
   assert.deepEqual(end.data.staff.map(x=>[x.rate,x.percent]),cur.data.staff.map(x=>[x.rate,x.percent]));
   pass('Every permission is refused when off and allowed when on; hidden data survives');
+  {const day=C.add(d,-14),o=await data(owner),z=JSON.parse(JSON.stringify(o.data)),at=C.free(z,'ma',day,60);
+   for(const [i,id] of ['past-desk','past-role'].entries())z.bookings.push({id,clientId:z.clients[0].id,staffId:'ma',serviceId:'classic',date:day,start:at[i*4],status:'booked',duration:60,price:950,serviceName:'Класичний масаж'});
+   await check('/api/data',200,put(owner,o.rev,z));
+   const done=async(cookie,id,code)=>{const v=await data(cookie),x=JSON.parse(JSON.stringify(v.data));x.bookings.find(a=>a.id===id).status='done';await check('/api/data',code,put(cookie,v.rev,x))};
+   await set('bookView');await done(mc,'past-role',403);await done(desk,'past-desk',200);await set('bookView','bookEdit');await done(mc,'past-role',200);
+   const l=await data(owner),y=JSON.parse(JSON.stringify(l.data));y.bookings=y.bookings.filter(a=>!a.id.startsWith('past-'));await check('/api/data',200,put(owner,l.rev,y));
+   pass('A forgotten past visit is closed by the administrator; refused without the edit right')}
   {await set('teamView','teamEdit','economy');const v=await data(mc),x=JSON.parse(JSON.stringify(v.data)),m=x.staff.find(a=>a.id==='ma'),was={rate:m.rate||0,percent:m.percent||0};
    m.rate=was.rate+10;m.payHistory=[{to:'2000-01-01',rate:1,percent:1}];await check('/api/data',200,put(mc,v.rev,x));
    const saved=(await data(owner)).data.staff.find(a=>a.id==='ma');assert.deepEqual(saved.payHistory,[{to:C.add(C.dateKey(),-1),...was}]);
@@ -274,9 +299,55 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  await check('/api/login',401,post({name:'reception',password:assistantPassword}));await check('/api/login',200,post({name:'reception',password:newPassword}));
  pass('Password change needs the current password and signs out other devices of that account only');
  await check('/api/team/disable',200,post({name:'reception'},owner));await check('/api/data',401,{cookie:desk});pass('Disabling an account immediately revokes its active session');
- await stop();start();await ready();await check('/api/data',401,{cookie:owner});
- const [,r]=await check('/api/login',200,post({name:'owner',password:ownerPassword}));owner=getCookie(r);
- assert((await data(owner)).data.bookings.some(a=>a.id.startsWith('parallel-')));pass('Restart preserves records without preserving sessions');
+ await stop();start();await ready();await check('/api/data',200,{cookie:owner});await check('/api/data',401,{cookie:desk});
+ assert((await data(owner)).data.bookings.some(a=>a.id.startsWith('parallel-')));pass('Restart preserves records and sessions; revoked sessions stay revoked');
+ {const sessionFile=path.join(dir,'sessions.json'),sha=c=>require('node:crypto').createHash('sha256').update(c.split('=')[1]).digest('hex');
+  const login=async(name,password,remember)=>{const [,x]=await check('/api/login',200,post({name,password,remember}));return [getCookie(x),x.headers.get('set-cookie')]};
+  const [long,header]=await login('owner',ownerPassword,true),[short,shortHeader]=await login('owner',ownerPassword);
+  assert.match(header,/HttpOnly; SameSite=Strict; Max-Age=2592000/);assert.match(shortHeader,/Max-Age=28800/);
+  let raw=fs.readFileSync(sessionFile,'utf8');assert(!raw.includes(long.split('=')[1])&&raw.includes(sha(long)),'only token hashes on disk');
+  await stop();const disk=JSON.parse(raw);disk[sha(long)].until=Date.now()+3600000;disk[sha(short)].until=Date.now()-1;fs.writeFileSync(sessionFile,JSON.stringify(disk));start();await ready();
+  await check('/api/data',401,{cookie:short});const [,again]=await check('/api/session',200,{cookie:long});assert.match(again.headers.get('set-cookie'),/Max-Age=2592000/);
+  assert(JSON.parse(fs.readFileSync(sessionFile,'utf8'))[sha(long)].until>Date.now()+29*86400000);
+  pass('Remember me: 30 days, hashed on disk, survives restart and is extended by use; expired sessions stay dead');
+  const first='assist-test-only-111111',second='assist-test-only-222222';
+  await check('/api/team',201,post({name:'olena',password:first},long));
+  const [a]=await login('olena',first,true),[b2]=await login('olena',first);
+  await check('/api/team/password',403,post({name:'olena',password:second},a));await check('/api/team/logout',403,post({name:'olena'},a));await check('/api/team/password',401,post({name:'olena',password:second}));
+  await check('/api/team/password',422,post({name:'olena',password:'short'},long));await check('/api/team/password',404,post({name:'owner',password:second},long));
+  await check('/api/team/password',200,post({name:'olena',password:second},long));
+  for(const c of [a,b2])await check('/api/data',401,{cookie:c});await check('/api/login',401,post({name:'olena',password:first}));
+  const [c1]=await login('olena',second,true),[c2]=await login('olena',second);
+  await check('/api/logout-all',200,post({},c1));for(const c of [c1,c2])await check('/api/data',401,{cookie:c});await check('/api/data',200,{cookie:long});
+  const [c3]=await login('olena',second,true);await check('/api/team/logout',200,post({name:'olena'},long));await check('/api/data',401,{cookie:c3});
+  const [c4]=await login('olena',second,true);await stop();start();await ready();await check('/api/data',200,{cookie:c4});
+  await check('/api/team/disable',200,post({name:'olena'},long));await stop();start();await ready();await check('/api/data',401,{cookie:c4});
+  pass('Only the owner resets a password; reset, sign-out everywhere and disabling close every session, also after restart');
+  const wrong=name=>post({name,password:'wrong-password-000'}),messages=[];
+  for(const name of ['owner','nobody-here']){for(let i=0;i<5;i++)messages.push((await check('/api/login',401,wrong(name)))[0].error);messages.push((await check('/api/login',429,wrong(name)))[0].error)}
+  assert.equal(new Set(messages.slice(0,6).concat(messages.slice(6))).size,2);assert.deepEqual(messages.slice(0,6),messages.slice(6));
+  await check('/api/login',429,post({name:'owner',password:ownerPassword}));
+  await stop();start();await ready();
+  const burst=await Promise.all(Array.from({length:12},()=>request('/api/login',wrong('owner'))));assert.equal(burst.filter(x=>x.status===429).length,7);
+  await stop();start();await ready();owner=long;
+  pass('Five misses pause a login for 10 minutes, parallel ones included; the answer does not reveal whether the login exists');}
+ {const M=require('./monitor.cjs'),c=M.defaults(),s={size:100,samples:M.MIN_SAMPLES,avgMs:c.limitMs+1,clients:1,bookings:2},now=Date.now();
+  assert.deepEqual(M.due(c,s,now),['slow']);assert.deepEqual(M.due(c,{...s,samples:1},now),[]);
+  assert.deepEqual(M.due({...c,alerts:{slow:now-3600000}},s,now),[]);assert.deepEqual(M.due({...c,alerts:{slow:now-86400000}},s,now),['slow']);
+  assert.deepEqual(M.due(c,{...s,avgMs:1,size:c.limitMB*1048576+1},now),['size']);assert(M.text('slow',c,s).includes('мс'));
+  await check('/api/team',201,post({name:'monika',password:'monitor-test-only-333333'},owner));const [,mx]=await check('/api/login',200,post({name:'monika',password:'monitor-test-only-333333'}));
+  await check('/api/monitor',401);await check('/api/monitor',403,{cookie:getCookie(mx)});await check('/api/monitor',403,{...post({},getCookie(mx)),method:'PUT'});
+  const set=(body,code=200)=>check('/api/monitor',code,{method:'PUT',cookie:owner,data:body});
+  await set({chat:'nope',limitMB:1,limitMs:100},422);await set({chat:'',limitMB:0,limitMs:100},422);
+  const [start0]=await check('/api/monitor',200,{cookie:owner});assert(start0.limitMB===6&&start0.size>0&&start0.clients>0&&start0.bookings>0&&!start0.over.size);
+  await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:false,token:'123456789:AAtest_token_for_stub_only_0123456789',chat:'',events:{}}});
+  tgLog.length=0;const [hot]=await set({chat:'777000111',limitMB:0.01,limitMs:60000});assert(hot.over.size);
+  for(let i=0;i<50&&!tgLog.length;i++)await delay(40);
+  assert.equal(tgLog.length,1);assert(tgLog[0].body.chat_id==='777000111'&&tgLog[0].body.text.includes('база займає'));
+  await data(owner);const cur=await data(owner);await check('/api/data',200,put(owner,cur.rev,{...cur.data,salonName:'Тест'}));await delay(200);
+  await stop();start();await ready();await data(owner);await delay(200);assert.equal(tgLog.length,1,'once a day, also after restart');
+  assert((await check('/api/monitor',200,{cookie:owner}))[0].samples>=1);
+  pass('Server monitoring: owner-only, thresholds validated, one Telegram alert per day');}
  const bt=spawn(process.execPath,['--expose-internals',path.join(__dirname,'qa-browser.cjs')],{env:{...process.env,SALON_TEST_ORIGIN:url},stdio:'inherit',windowsHide:true});
  const bc=await new Promise(r=>bt.once('exit',r));assert.equal(bc,0,'Browser tests');
  console.log('PASS '+out.length);
