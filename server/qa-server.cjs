@@ -17,7 +17,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  const data=async(cookie)=>(await check('/api/data',200,{cookie}))[0];
  const tgPort=await port(),tgLog=[];let tgStatus=200;
  const tgStub=require('node:http').createServer((q,r)=>{let t='';q.on('data',c=>t+=c);q.on('end',()=>{tgLog.push({url:q.url,body:JSON.parse(t||'{}')});r.writeHead(tgStatus);r.end('{}')})});
- await new Promise(r=>tgStub.listen(tgPort,'127.0.0.1',r));
+ await new Promise(r=>tgStub.listen(tgPort,'127.0.0.1',r));tgStub.unref();
  const getCookie=r=>r.headers.get('set-cookie').split(';')[0];
  const ownerPassword='owner-test-only-246810',assistantPassword='reception-test-only-246810';
  start();await ready();
