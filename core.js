@@ -98,6 +98,16 @@ const suggest=(s,a,now=dateKey())=>{
  return {others:others.sort((x,y)=>Math.abs(x.start-a.start)-Math.abs(y.start-a.start)).slice(0,3),days};
 };
 const conflicts=(s,now=dateKey())=>impacted(s,now).sort((x,y)=>x.date.localeCompare(y.date)||x.start-y.start).map(a=>({booking:a,reason:reason(s,a),...suggest(s,a,now)}));
+// День народження: 'MM-DD' або 'РРРР-MM-DD'; 2000 рік високосний, тож 29.02 приймається.
+const birthdayOK=v=>typeof v==='string'&&/^((19|20)\d\d-)?\d\d-\d\d$/.test(v)&&dateOK(v.length===5?'2000-'+v:v);
+// '' — порожньо, null — не дата.
+const birthdayParse=t=>{const s=String(t??'').trim();if(!s)return '';const m=/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?$/.exec(s);if(!m)return null;const v=(m[3]?m[3]+'-':'')+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');return birthdayOK(v)?v:null};
+const birthdayShow=v=>v?v.slice(-2)+'.'+v.slice(-5,-3)+(v.length>5?'.'+v.slice(0,4):''):'';
+// Сьогодні й завтра, без уже закритих; 29.02 у звичайний рік вітають 28.02.
+const birthdays=(s,now=dateKey())=>{
+ const closed=new Set((s.tasks||[]).map(x=>x.id)),people=[...s.clients.filter(c=>!c.archived).map(p=>['client',p]),...s.staff.filter(m=>!m.left).map(p=>['staff',p])];
+ return [now,add(now,1)].flatMap(date=>people.filter(([,p])=>{const md=p.birthday?.slice(-5);return md===date.slice(5)||md==='02-29'&&date.slice(5)==='02-28'&&!dateOK(date.slice(0,4)+'-02-29')}).map(([kind,person])=>({key:'bd-'+person.id+'-'+date.slice(0,4),kind,person,date}))).filter(x=>!closed.has(x.key));
+};
 // Права ролей доступу. Власник завжди має все й у списку ролей відсутній.
 const permKeys=['bookView','bookEdit','bookCancel','bookOwn','clientView','clientEdit','teamView','teamEdit','serviceView','serviceEdit','economy','mailing','certView','certEdit'];
 const permNeeds={bookEdit:'bookView',bookCancel:'bookView',clientEdit:'clientView',teamEdit:'teamView',serviceEdit:'serviceView',mailing:'clientView',certEdit:'certView'};
@@ -111,6 +121,10 @@ const payMethods={cash:'Готівка',card:'Картка',cert:'Сертифі
 const discountOf=a=>{const d=a.discount;return d?money(d.type==='pct'?a.price*d.value/100:d.value):0};
 const due=a=>money(a.price-discountOf(a));
 const discountOK=a=>(a.pay===undefined||Object.hasOwn(payMethods,a.pay))&&(a.discount===undefined||['sum','pct'].includes(a.discount?.type)&&Number.isFinite(a.discount.value)&&a.discount.value>0&&(a.discount.type!=='pct'||a.discount.value<=100)&&discountOf(a)<=a.price);
+// Виторг візиту: оплачене сертифікатом уже пораховане в день оплати самого сертифіката.
+const cashOf=a=>a.pay==='cert'?money(Math.max(0,due(a)-(a.certSum??due(a)))):due(a);
+const certSold=(s,from,to)=>money((s.certificates||[]).reduce((n,c)=>n+(c.paid&&!c.cancelled?.refund&&c.paid.date>=from&&c.paid.date<=to?c.paid.sum:0),0));
+const takings=(s,from,to)=>money(s.bookings.reduce((n,a)=>n+(a.status==='done'&&a.date>=from&&a.date<=to?cashOf(a):0),0)+certSold(s,from,to));
 const monthOf=k=>k.slice(0,7);
 const monthShift=(m,n)=>{const d=new Date(Number(m.slice(0,4)),Number(m.slice(5))-1+n,1,12);return dateKey(d).slice(0,7)};
 const monthDays=m=>{const out=[];for(let d=m+'-01';d.startsWith(m);d=add(d,1))out.push(d);return out};
@@ -156,8 +170,9 @@ const econ=(s,m,now=dateKey(),cap='9999')=>{
  const again=x=>({...x,date:m+'-'+String(Math.min(Number(x.date.slice(8)),monthDays(m).length)).padStart(2,'0'),again:true});
  const expenses=(s.expenses||[]).flatMap(x=>x.date.startsWith(m)?[x]:x.repeat&&x.date<m?[again(x)]:[]).filter(x=>x.date<=cap).sort((a,b)=>b.date.localeCompare(a.date));
  const cat=new Map();for(const x of expenses)cat.set(x.category,money((cat.get(x.category)||0)+x.amount));
- const revenue=money(done.reduce((n,a)=>n+due(a),0)),salaries=money(staff.reduce((n,x)=>n+x.pay,0)),spent=money(expenses.reduce((n,x)=>n+x.amount,0));
- return {staff,services,expenses,categories:[...cat].map(([name,sum])=>({name,sum})).sort((a,b)=>b.sum-a.sum),pending,count:done.length,revenue,salaries,spent,profit:money(revenue-salaries-spent)};
+ // work: вартість виконаних послуг (з неї частки послуг і зарплата); revenue: гроші салону.
+ const work=money(done.reduce((n,a)=>n+due(a),0)),sold=certSold(s,m+'-01',cap<m+'-31'?cap:m+'-31'),covered=money(work-done.reduce((n,a)=>n+cashOf(a),0)),revenue=money(work-covered+sold),salaries=money(staff.reduce((n,x)=>n+x.pay,0)),spent=money(expenses.reduce((n,x)=>n+x.amount,0));
+ return {staff,services,expenses,categories:[...cat].map(([name,sum])=>({name,sum})).sort((a,b)=>b.sum-a.sum),pending,count:done.length,work,sold,covered,revenue,salaries,spent,profit:money(revenue-salaries-spent)};
 };
 const sample=(d=dateKey())=>{
  const s=empty();s.demo=true;if(!s.hours[day(d)])s.hours[day(d)]=row(540,1140);
@@ -186,9 +201,47 @@ const certAlphabet='ACDEFGHJKMNPRTUWXY234679';
 const certCode=(rand=Math.random)=>Array.from({length:7},(_,i)=>i===3?'-':certAlphabet[Math.floor(rand()*certAlphabet.length)]).join('');
 const certNorm=t=>String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const certLeft=c=>c.kind==='money'?money(c.amount-(c.uses||[]).reduce((n,u)=>n+u.amount,0)):c.closed?0:1;
-const certStatus=(c,d=dateKey())=>c.closed||c.kind==='money'&&certLeft(c)<=0?'used':c.expires<d?'expired':'active';
-const certStatuses={active:'Активний',used:'Використаний',expired:'Прострочений'};
-const certOK=(l,isObj,str)=>l===undefined||Array.isArray(l)&&l.length<=20000&&new Set(l.map(x=>certNorm(x?.code))).size===l.length&&l.every(x=>isObj(x)&&str(x.id,100)&&typeof x.code==='string'&&/^[A-Z0-9]{3,4}-[A-Z0-9]{3,4}$/.test(x.code)&&(x.kind==='money'?Number.isFinite(x.amount)&&x.amount>0&&x.amount<=1e7&&Array.isArray(x.uses)&&x.uses.length<=500&&x.uses.every(u=>isObj(u)&&dateOK(u.date)&&Number.isFinite(u.amount)&&u.amount>0)&&certLeft(x)>=0&&x.service===undefined:x.kind==='service'&&str(x.service,120)&&x.amount===undefined&&x.uses===undefined)&&dateOK(x.issued)&&dateOK(x.expires)&&x.expires>=x.issued&&(x.closed===undefined||x.closed===true)&&[x.name,x.note].every(v=>v===undefined||typeof v==='string'&&v.length<=200));
+const certStatus=(c,d=dateKey())=>c.cancelled?'cancelled':c.closed||c.kind==='money'&&certLeft(c)<=0?'used':c.expires<d?'expired':'active';
+const certStatuses={active:'Активний',used:'Використаний',expired:'Прострочений',cancelled:'Скасований'};
+// Використаний (хоч частково) сертифікат не видаляють і не скасовують.
+const certUsed=c=>Boolean(c.closed||c.uses?.length);
+const certByCode=(s,code)=>(s.certificates||[]).find(c=>certNorm(c.code)===certNorm(code));
+const certMonthsOf=s=>s.certMonths||12;
+const addMonths=(d,n)=>{const m=monthShift(d.slice(0,7),n),last=monthDays(m).at(-1),x=m+d.slice(7);return x>last?last:x};
+// Списання за запис: знімає попереднє списання цього запису й, якщо є код, списує наново.
+const certApply=(s,a,code)=>{
+ for(const c of s.certificates||[]){
+  if(!c.uses?.some(u=>u.booking===a.id))continue;
+  c.uses=c.uses.filter(u=>u.booking!==a.id);
+  if(c.kind==='service'){delete c.closed;delete c.uses}
+ }
+ const asked=a.certSum;delete a.certSum;
+ if(a.pay!=='cert'||a.status!=='done'||!code)return '';
+ const c=certByCode(s,code),total=due(a);
+ if(!c)return 'Сертифіката з таким кодом немає в базі.';
+ const st=certStatus(c,a.date);
+ if(st!=='active')return 'Сертифікат '+certStatuses[st].toLowerCase()+'.';
+ if(!total)return 'Сума запису 0: списувати нічого.';
+ const sum=c.kind==='money'?asked??Math.min(certLeft(c),total):total;
+ if(!(sum>0))return 'Сума списання має бути більша за нуль.';
+ if(sum>total)return 'Списати можна не більше суми запису.';
+ if(c.kind==='money'&&sum>certLeft(c))return 'На сертифікаті залишилось менше.';
+ (c.uses??=[]).push({date:a.date,amount:money(sum),booking:a.id});
+ if(c.kind==='service')c.closed=true;
+ a.certSum=money(sum);return '';
+};
+// Списання в сертифікатах і суми в записах мають збігатися.
+const certMatch=s=>{
+ if(!s.certificates)return true;
+ const used=new Map();
+ for(const c of s.certificates)for(const u of c.uses||[])if(u.booking)used.set(u.booking,money((used.get(u.booking)||0)+u.amount));
+ for(const a of s.bookings)if(a.certSum!==undefined){if(used.get(a.id)!==a.certSum||a.status!=='done')return false;used.delete(a.id)}
+ return !used.size;
+};
+const certLabels={salon:'Назва салону',title:'Заголовок',name:'Отримувач',value:'Номінал',code:'Код',date:'Строк дії',note:'Нотатка'};
+const certDesignOK=d=>d===undefined||Boolean(d)&&[0,1,2].includes(d.bg)&&Boolean(d.pos)&&typeof d.pos==='object'&&Object.entries(d.pos).every(([k,v])=>Object.hasOwn(certLabels,k)&&Array.isArray(v)&&v.length===2&&v.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+const usesOK=(l,isObj)=>l.length<=500&&l.every(u=>isObj(u)&&dateOK(u.date)&&Number.isFinite(u.amount)&&u.amount>0&&(u.booking===undefined||typeof u.booking==='string'&&u.booking.length<=100));
+const certOK=(l,isObj,str)=>l===undefined||Array.isArray(l)&&l.length<=20000&&new Set(l.map(x=>certNorm(x?.code))).size===l.length&&l.every(x=>isObj(x)&&str(x.id,100)&&typeof x.code==='string'&&/^[A-Z0-9]{3,4}-[A-Z0-9]{3,4}$/.test(x.code)&&(x.kind==='money'?Number.isFinite(x.amount)&&x.amount>0&&x.amount<=1e7&&Array.isArray(x.uses)&&usesOK(x.uses,isObj)&&certLeft(x)>=0&&x.service===undefined:x.kind==='service'&&str(x.service,120)&&x.amount===undefined&&(x.uses===undefined||Array.isArray(x.uses)&&usesOK(x.uses,isObj)))&&(x.paid===undefined||isObj(x.paid)&&dateOK(x.paid.date)&&Number.isFinite(x.paid.sum)&&x.paid.sum>0&&x.paid.sum<=1e7)&&(x.cancelled===undefined||isObj(x.cancelled)&&dateOK(x.cancelled.date)&&typeof x.cancelled.refund==='boolean')&&dateOK(x.issued)&&dateOK(x.expires)&&x.expires>=x.issued&&(x.closed===undefined||x.closed===true)&&[x.name,x.note].every(v=>v===undefined||typeof v==='string'&&v.length<=200));
 const historyOK=(l,key,ok)=>l===undefined||Array.isArray(l)&&l.length<=1000&&l.every((h,i)=>h&&dateOK(h.to)&&(!i||l[i-1].to<h.to)&&Array.isArray(h[key])&&h[key].length===7&&h[key].every(ok));
 const valid=s=>{
  const isObj=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -211,11 +264,15 @@ const valid=s=>{
  if(!s.clients.every(x=>(x.archived===undefined||x.archived===true)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=clientNoteMax)&&(x.tags===undefined||Array.isArray(x.tags)&&new Set(x.tags).size===x.tags.length&&x.tags.every(t=>tagIds.has(t)))&&(x.fields===undefined||isObj(x.fields)&&Object.entries(x.fields).every(([k,v])=>fieldIds.has(k)&&str(v,500)))))return false;
  // Розсилки: збережений список клієнтів і текст; відправки немає, доки не підключено канал.
  if(s.mailings!==undefined&&!(Array.isArray(s.mailings)&&s.mailings.length<=1000&&new Set(s.mailings.map(x=>x?.id)).size===s.mailings.length&&s.mailings.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,100)&&dateOK(x.date)&&typeof x.text==='string'&&x.text.length<=mailMax&&Array.isArray(x.clientIds)&&x.clientIds.length<=20000&&new Set(x.clientIds).size===x.clientIds.length&&x.clientIds.every(i=>has(s.clients,i)))))return false;
+ if(![...s.clients,...s.staff].every(x=>x.birthday===undefined||birthdayOK(x.birthday)))return false;
+ // Справи: дзвінок клієнту, довільна справа або позначка про закрите привітання.
+ if(s.tasks!==undefined&&!(Array.isArray(s.tasks)&&s.tasks.length<=20000&&new Set(s.tasks.map(x=>x?.id)).size===s.tasks.length&&s.tasks.every(x=>isObj(x)&&str(x.id,150)&&dateOK(x.date)&&(x.done===undefined||dateOK(x.done))&&(x.kind==='call'?has(s.clients,x.clientId)&&['time','ask'].includes(x.reason)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200):x.kind==='todo'?str(x.text,200)&&(x.staffId===undefined||has(s.staff,x.staffId))&&(x.due===undefined||dateOK(x.due)):x.kind==='bday'&&x.done!==undefined))))return false;
  if(s.noShowLimit!==undefined&&!(Number.isInteger(s.noShowLimit)&&s.noShowLimit>=1&&s.noShowLimit<=100))return false;
- if(!certOK(s.certificates,isObj,str)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
+ if(s.certMonths!==undefined&&!(Number.isInteger(s.certMonths)&&s.certMonths>=1&&s.certMonths<=120))return false;
+ if(!certOK(s.certificates,isObj,str)||!certDesignOK(s.certDesign)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
  if(s.cardFields!==undefined&&!(Array.isArray(s.cardFields)&&new Set(s.cardFields).size===s.cardFields.length&&s.cardFields.every(k=>Object.hasOwn(cardKeys,k))))return false;
  if(!s.services.every(x=>str(x.name)&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&Number.isFinite(x.price)&&x.price>=0&&Array.isArray(x.staffIds)&&x.staffIds.every(y=>has(s.staff,y))))return false;
- return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0&&discountOK(x)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200));
+ return s.bookings.every(x=>s.staff.some(m=>m.id===x.staffId&&bookable(m))&&has(s.clients,x.clientId)&&has(s.services,x.serviceId)&&dateOK(x.date)&&Number.isInteger(x.start)&&x.start>=0&&Number.isInteger(x.duration)&&x.duration>=5&&x.duration<=720&&x.start+x.duration<=1440&&Object.hasOwn(statuses,x.status)&&str(x.serviceName)&&Number.isFinite(x.price)&&x.price>=0&&discountOK(x)&&(x.certSum===undefined||x.pay==='cert'&&Number.isFinite(x.certSum)&&x.certSum>0&&x.certSum<=x.price)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200));
 };
 // Що показувати на картці запису в календарі: ім'я клієнта й майстра є завжди.
 const cardKeys={phone:'Телефон',service:'Послуга',price:'Ціна',status:'Статус',note:'Нотатка'};
@@ -227,7 +284,7 @@ const fill=(text,name)=>text.replace(/\{ім['’]я\}/gi,String(name).trim().sp
 // SMS: кирилиця — 70 символів (67 у частині), латиниця — 160 (153). Рахуємо за найдовшою підстановкою імені.
 const smsInfo=(text,names)=>{const parts=t=>{if(!t)return 0;const u=/[^\x00-\x7f]/.test(t),one=u?70:160,many=u?67:153;return t.length<=one?1:Math.ceil(t.length/many)};return {chars:text.length,parts:Math.max(...(names.length?names:['']).map(n=>parts(fill(text,n))))}};
 const plural=(n,[one,few,many])=>{const m=Math.abs(n)%100,d=m%10;return n+' '+(m>10&&m<20?many:d===1?one:d>1&&d<5?few:many)};
-return {clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,payMethods,discountOf,due,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses};
+return {birthdayParse,birthdayShow,birthdays,clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,payMethods,discountOf,due,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses,cashOf,certSold,takings,certUsed,certByCode,certMonthsOf,addMonths,certApply,certMatch,certLabels};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

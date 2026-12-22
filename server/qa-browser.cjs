@@ -26,6 +26,12 @@ await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceSca
 await evaluate("(()=>{const f=document.querySelector('form');f.elements.name.value="+JSON.stringify(testCred.name)+";f.elements.password.value="+JSON.stringify(testCred.password)+";f.requestSubmit()})()");
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Календар'&&typeof S!=='undefined'"));
 console.log('Browser: login opens actual calendar');
+await poll(()=>evaluate("navigator.serviceWorker.ready.then(async()=>(await caches.keys()).some(k=>k.startsWith('salon-shell-'))&&!!(await caches.match('/server-ui.js')))"));
+for(const theme of ['dark','light'])for(const [width,height] of [[390,844],[1440,900]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
+ if(!await evaluate("(()=>{document.documentElement.dataset.theme='"+theme+"';const n=document.querySelector('#net'),r=n.getBoundingClientRect(),t=document.querySelector('.theme-toggle').getBoundingClientRect();return !n.hidden&&n.textContent.includes('Збережено')&&r.right<=t.left&&document.documentElement.scrollWidth<=innerWidth})()"))throw Error(width+'px '+theme+': saved indicator');
+ if(!await evaluate("(()=>{dispatchEvent(new Event('offline'));const n=document.querySelector('#net'),r=n.getBoundingClientRect(),ok=n.textContent.includes('Немає зв')&&r.left>=0&&r.right<=innerWidth;dispatchEvent(new Event('online'));return ok})()"))throw Error(width+'px '+theme+': offline indicator');
+ await poll(()=>evaluate("!document.querySelector('#net').classList.contains('off')"))}
+console.log('Browser: app files are cached and the connection indicator fits both widths and themes');
 await evaluate("document.querySelector('[data-nav=settings]').click()");
 await poll(()=>evaluate("!!document.querySelector('[data-user-role], #team-list .entry')"));
 await evaluate("document.querySelector('#account-add').click()");
@@ -40,6 +46,12 @@ await poll(()=>evaluate("document.querySelector('#mon-now').textContent.startsWi
 await evaluate("document.querySelector('[data-act=settings-tab][data-id=team]').click()");
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 console.log('Browser: password reset and server state fit the phone');
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+for(const t of ['salon','clients','team','notify','data']){await evaluate("document.querySelector('[data-act=settings-tab][data-id="+t+"]').click()");await delay(60);const w=await evaluate("document.documentElement.scrollWidth");if(w>390)throw Error('390px: settings '+t+' scrolls sideways: '+w)}
+if(!await evaluate("(()=>{document.querySelector('[data-act=settings-tab][data-id=clients]').click();const a=document.querySelector('[data-act=msg-request]');return !!a&&a.getClientRects().length>0&&(a.tagName!=='A'||a.href.includes('owner'))})()"))throw Error('owner must see the mailing request');
+await evaluate("document.querySelector('[data-act=settings-tab][data-id=team]').click()");
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+console.log('Browser: every settings tab fits the phone; the owner sees the mailing request');
 await evaluate("(async()=>{const n=clone(S);n.staff.push({...n.staff[0],id:'adm-ui',name:'Ірина',role:'admin'});await saveServer(n);location.hash='calendar'})()");await delay(100);
 await evaluate("location.hash='settings'");
 await poll(()=>evaluate("!!document.querySelector('[data-link=browserdesk]')"));
@@ -139,7 +151,7 @@ if(await evaluate("document.documentElement.scrollWidth>390"))throw Error('390px
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 console.log('Browser: desk account sees calendar, clients and their own cabinet with pay');
 if(exceptions.length)throw Error(exceptions.join('; '));
-const forbidden="[href='#services'],[href='#economy'],[href='#settings'],[data-nav=services],[data-nav=economy],[data-nav=settings],[data-act=new-staff],[data-act=edit-staff],[data-act=edit-day],[data-act=new-service],[data-act=server-demo],[data-act=reset],[data-act=export],#restore,#team,#team-form";
+const forbidden="[href='#services'],[href='#economy'],[href='#settings'],[data-nav=services],[data-nav=economy],[data-nav=settings],[data-act=new-staff],[data-act=edit-staff],[data-act=edit-day],[data-act=new-service],[data-act=server-demo],[data-act=reset],[data-act=export],[data-act=msg-request],#restore,#team,#team-form";
 const clean=async where=>{const found=await evaluate("[...document.querySelectorAll("+JSON.stringify(forbidden)+")].map(x=>x.outerHTML.slice(0,80)).join()");if(found)throw Error('Desk account sees on '+where+': '+found)};
 for(const h of ['calendar','clients','staff','services','economy','settings']){await evaluate("location.hash='"+h+"'");await delay(60);await clean(h)}
 await evaluate("location.hash='calendar'");await delay(60);

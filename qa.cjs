@@ -28,6 +28,7 @@ const records=await evaluate('('+ (async function(){
  const nav=async v=>{Q('[data-nav='+v+']').click();await wait()};
  const date=picked, originalLength=S.bookings.length;
  ok(Q('h1').textContent==='Календар'&&S.demo&&Q('.calendar-grid').children.length===8,'Actual index loads with 3 staff and calendar');
+ ok(!Q('link[rel=manifest]')&&!Q('#net')&&!Q('#journal')&&!Q('.unread'),'Local version has no installable app, connection indicator or journal');
  ok(C.valid(S)&&S.bookings.every(a=>!C.slotProblem(S,a)),'Demo data consistent with business rules');
  ok([1,2,5,11,12,21,22,25,111].map(n=>C.plural(n,['запис','записи','записів'])).join()==='1 запис,2 записи,5 записів,11 записів,12 записів,21 запис,22 записи,25 записів,111 записів'&&!document.querySelector('nav [data-nav] span:not(:has(svg))'),'Ukrainian plural forms and one SVG icon set');
  {click('new-book');const type=v=>{const x=Q('dialog [name=clientSearch]');x.value=v;x.dispatchEvent(new Event('input',{bubbles:true}))},found=()=>Array.from(document.querySelectorAll('#client-found [data-act=pick-client]')).map(x=>x.dataset.id).join();
@@ -42,6 +43,20 @@ const records=await evaluate('('+ (async function(){
  set('staffId','');ok(Q('dialog [name=staffId]').value===''&&Q('#slot-hints').textContent.includes('·')&&!C.valid({...S,staff:S.staff.map(m=>m.id==='ol'?{...m,priority:0}:m)}),'Any master shows free times of everyone; bad priority is rejected');
  click('close');save(keep)}
  {const keep=clone(S),n=clone(S);find(n.staff,'ol').hidden=true;save(n);click('new-book');ok(!Array.from(document.querySelectorAll('dialog [name=staffId] option')).some(o=>o.value==='ol'),'Hidden master is not offered in a new booking');click('close');render();ok(!document.querySelector('[data-col=ol]')&&!Array.from(document.querySelectorAll('[name=staffFilter] option')).some(o=>o.value==='ol'),'Hidden master has no column or filter item');ok(!C.valid({...S,staff:S.staff.map(m=>m.id==='ol'?{...m,hidden:false}:m)}),'Bad hidden flag is rejected');save(keep)}
+ // CALL-01 і CL-11: «Справи» та дні народження.
+ {const keep=clone(S),t=today(),tm=C.add(t,1),chip=()=>Number(Q('[data-act=call-list] strong').textContent),list=()=>Q('#dialog .call-list').textContent;
+ render();const base=chip();click('call-list');
+ click('task-todo');set('text','Замовити матеріали');set('due',C.add(t,-1));submit();await wait();ok(chip()===base+1&&S.tasks[0].kind==='todo','Manual task is added and counted');
+ click('call-list');ok(list().includes('Замовити матеріали')&&list().includes('Прострочено'),'Overdue task is highlighted');
+ click('task-call');{const x=Q('dialog [name=clientSearch]');x.value='Ірина';x.dispatchEvent(new Event('input',{bubbles:true}))}click('pick-client','n3');set('reason','time');set('note','хоче суботу');submit();await wait();click('call-list');ok(S.tasks[1].clientId==='n3'&&list().includes('Хоче час, якого немає')&&list().includes('хоче суботу')&&!!Q('#dialog .call-list a[href^="tel:"]'),'Call-back row has a reason, note and phone link');
+ click('task-call');click('pick-client','__new');set('inlineName','Нова Людина');submit();await wait();ok(S.clients.some(c=>c.name==='Нова Людина')&&chip()===base+3,'Call-back can create a client');
+ click('call-list');const first=S.tasks[0].id;click('task-done',first);await wait();ok(S.tasks[0].done===t&&chip()===base+2&&!list().includes('Замовити матеріали'),'Done closes the task');click('task-undo',first);await wait();ok(!S.tasks[0].done&&chip()===base+3,'Closed task can be returned');click('close');
+ {const n=clone(S),h=n.staff.find(m=>m.id==='ma');h.overrides[tm]=null;n.bookings.push({id:'cf',date:tm,clientId:'n1',staffId:'ma',serviceId:'classic',start:600,status:'confirmed',duration:60,serviceName:'x',price:1});save(n);render();click('call-list');ok(list().includes('Конфлікт запису'),'Schedule conflict appears in the task list');click('close')}
+ ok(C.birthdayParse('5.3')==='03-05'&&C.birthdayParse('29.02.2000')==='2000-02-29'&&C.birthdayParse('31.04')===null&&C.birthdayShow('1990-03-05')==='05.03.1990','Birthday is parsed with an optional year');
+ ok(C.birthdays({clients:[{id:'x',birthday:'02-29'}],staff:[]},'2027-02-28').length===1&&!C.valid({...S,clients:[{...S.clients[0],birthday:'13-01'},...S.clients.slice(1)]})&&!C.valid({...S,tasks:[{id:'b',date:t,kind:'call',clientId:'none',reason:'ask'}]}),'29 February and bad task data are handled');
+ {const before=chip(),show=d=>d.slice(8)+'.'+d.slice(5,7);await nav('clients');click('client-card','n2');click('edit-client','n2');set('birthday','31.04');submit();ok(Q('dialog .error').textContent.includes('День народження'),'Bad birthday is rejected');set('birthday',show(tm));submit();await wait();ok(S.clients.find(c=>c.id==='n2').birthday===tm.slice(5),'Client birthday is saved');
+ const n=clone(S);n.staff.find(m=>m.id==='ol').birthday='1990-'+t.slice(5);save(n);await nav('calendar');ok(chip()===before+2,'Birthdays of today and tomorrow become tasks');click('call-list');ok(list().includes('День народження: Олег М.'),'Birthday row names the person');click('task-done','bd-n2-'+tm.slice(0,4));await wait();ok(chip()===before+1&&C.valid(S),'Closed birthday stays closed');click('close')}
+ save(keep);render()}
  click('new-book');set('clientId','__new');set('inlineName','QA Клієнт');set('inlinePhone','099 000 56 71');set('serviceId','classic');set('staffId','ma');set('start','09:00');submit();
  const visit=S.bookings.find(x=>x.date===date&&x.start===540&&x.staffId==='ma');
  ok(visit&&S.bookings.length===originalLength+1&&!Q('#dialog').open,'Create new client and booking from calendar');
@@ -283,6 +298,57 @@ for(const width of [390,1440])for(const theme of ['light','dark']){await call('E
  if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': certificates overflow')}
 await evaluate("document.querySelector('[name=cert-search]').value='zzz';document.querySelector('[name=cert-search]').dispatchEvent(new Event('input',{bubbles:true}))");
 if(!await evaluate("document.querySelector('#cert-list').textContent.includes('не знайдено')&&Core.certStatus({kind:'money',amount:5,uses:[],issued:'2020-01-01',expires:'2020-02-01'})==='expired'&&Core.certStatus({kind:'service',service:'x',closed:true,issued:'2020-01-01',expires:'2099-01-01'})==='used'&&!Core.valid({...Core.sample(),certificates:[{id:'z',code:'ABC-DEF',kind:'money',amount:0,uses:[],issued:'2026-01-01',expires:'2027-01-01'}]})"))throw Error('certificate search or validation');
+// CERT-01: оплата, виторг, списання в записі, скасування, видалення, фільтр, картинка.
+await evaluate("window.confirm=()=>true;window.certBack=clone(S);document.querySelector('[name=cert-search]').value='';certSearch='';render()");
+const takings="C.takings(S,today(),today())";
+const before=await evaluate(takings);
+await evaluate("document.querySelector('[data-act=open-cert]').click();document.querySelector('[data-act=pay-cert]').click()");
+await poll(()=>evaluate("!dlg.open&&S.certificates[0].paid?.sum===500"));
+if(await evaluate(takings)!==before+500)throw Error('a paid certificate is takings of the payment day');
+// Списання за записом: виторг не росте, зарплата майстра рахується від суми запису.
+await evaluate("(()=>{const n=clone(S),v=n.services[0];n.bookings.push({id:'cq',date:today(),clientId:n.clients[0].id,staffId:v.staffIds[0],serviceId:v.id,start:0,status:'done',duration:v.duration,serviceName:v.name,price:400});save(n);render();bookingDialog(find(S.bookings,'cq'))})()");
+const paidNow=await evaluate(takings),work=await evaluate("C.econ(S,today().slice(0,7),today()).work");
+await evaluate("(()=>{const f=document.querySelector('[data-form=book]');f.elements.pay.value='cert';f.elements.pay.dispatchEvent(new Event('change',{bubbles:true}));f.requestSubmit()})()");
+await poll(()=>evaluate("dlg.open&&document.querySelector('#dialog .error').textContent.includes('код сертифіката')"));
+await evaluate("(()=>{const f=document.querySelector('[data-form=book]');f.elements.certCode.value=S.certificates[0].code.toLowerCase();f.elements.certCode.dispatchEvent(new Event('input',{bubbles:true}))})()");
+if(!await evaluate("document.querySelector('#cert-info').textContent.includes('Спишеться')&&document.querySelector('#cert-info').textContent.includes('Доплата')"))throw Error('write-off preview');
+for(const width of [390,1440])for(const theme of ['light','dark']){await call('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"'");
+ if(await evaluate("dlg.scrollWidth>dlg.clientWidth"))throw Error(width+'px '+theme+': booking with certificate overflows')}
+await evaluate("document.querySelector('[data-form=book]').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&find(S.bookings,'cq').certSum===300&&Core.certLeft(S.certificates[0])===0&&Core.certMatch(S)"));
+if(await evaluate(takings)!==paidNow-300||await evaluate("C.econ(S,today().slice(0,7),today()).work")!==work)throw Error('a visit covered by a certificate adds only the extra payment');
+if(await evaluate("C.econ(S,today().slice(0,7),today()).staff.find(x=>x.id===find(S.bookings,'cq').staffId).services.reduce((n,r)=>n+r.sum,0)<400"))throw Error('pay must count the whole visit');
+await evaluate("certShow='all';render();document.querySelector('[data-act=open-cert]').click()");
+if(!await evaluate("!document.querySelector('#dialog [data-act=delete-cert],#dialog [data-act=cancel-cert]')"))throw Error('a used certificate must not be deleted or cancelled');
+// Зміна статусу знімає списання.
+await evaluate("bookingDialog(find(S.bookings,'cq'));(f=>{f.elements.status.value='noshow';f.requestSubmit()})(document.querySelector('[data-form=book]'))");
+await poll(()=>evaluate("!dlg.open&&find(S.bookings,'cq').certSum===undefined&&Core.certLeft(S.certificates[0])===300"));
+// Сертифікат на послугу: ціна під час оплати, строк за замовчуванням, скасування з поверненням і без.
+await evaluate("certShow='active';location.hash='#certificates';render();document.querySelector('[data-act=new-cert]').click()");
+if(!await evaluate("document.querySelector('[data-form=cert] [name=expires]').value===C.addMonths(today(),12)&&C.addMonths('2026-08-31',6)==='2027-02-28'"))throw Error('default term is 12 months');
+await evaluate("(()=>{const f=document.querySelector('[data-form=cert]');f.elements.kind.value='service';f.elements.kind.dispatchEvent(new Event('change',{bubbles:true}));f.elements.service.value='Масаж';f.requestSubmit()})()");
+await poll(()=>evaluate("!dlg.open&&S.certificates.length===2"));
+await evaluate("certCard(S.certificates[1]);(f=>{f.elements.sum.value='700';f.requestSubmit()})(document.querySelector('[data-form=cert-pay]'))");
+await poll(()=>evaluate("!dlg.open&&S.certificates[1].paid?.sum===700"));
+const sold=await evaluate(takings);
+await evaluate("certCard(S.certificates[1]);document.querySelector('[data-act=cancel-cert]').click();document.querySelector('[data-id$=\"|0\"]').click()");
+await poll(()=>evaluate("!dlg.open&&Core.certStatus(S.certificates[1])==='cancelled'"));
+if(await evaluate(takings)!==sold)throw Error('cancel without a refund keeps the money');
+await evaluate("delete S.certificates[1].cancelled;certCard(S.certificates[1]);document.querySelector('[data-act=cancel-cert]').click();document.querySelector('[data-id$=\"|1\"]').click()");
+await poll(()=>evaluate("!dlg.open&&S.certificates[1].cancelled?.refund===true"));
+if(await evaluate(takings)!==sold-700)throw Error('refund removes the payment');
+if(!await evaluate("certShow='active',render(),!document.querySelector('#cert-list').textContent.includes(S.certificates[1].code)&&(certShow='closed',render(),document.querySelector('#cert-list').textContent.includes(S.certificates[1].code))"))throw Error('active/closed filter');
+await evaluate("delete S.certificates[1].cancelled;certCard(S.certificates[1]);document.querySelector('[data-act=delete-cert]').click()");
+await poll(()=>evaluate("!dlg.open&&S.certificates.length===1"));
+if(await evaluate(takings)!==sold-700)throw Error('delete removes the payment');
+// Картинка: фон, стрілки, перетягування, збереження вигляду.
+await evaluate("certImage(S.certificates[0])");
+for(const width of [390,1440]){await call('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:width<768});if(await evaluate("dlg.scrollWidth>dlg.clientWidth"))throw Error(width+'px: certificate picture overflows')}
+if(!await evaluate("(()=>{const el=document.querySelector('#cert-canvas');el.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));const bg=document.querySelector('[name=certBg]');bg.value='1';bg.dispatchEvent(new Event('change',{bubbles:true}));const r=el.getBoundingClientRect(),at=(t,x,y)=>el.dispatchEvent(new PointerEvent(t,{bubbles:true,pointerId:1,clientX:r.left+x*r.width,clientY:r.top+y*r.height}));el.setPointerCapture=()=>{};at('pointerdown',.5,.68);at('pointermove',.3,.6);at('pointerup',.3,.6);return el.toDataURL().startsWith('data:image/png')&&Math.abs(certDraft.pos.code[0]-.3)<.01&&certDraft.pos.title[1]===.28})()"))throw Error('certificate picture: keys, drag and png');
+await evaluate("document.querySelector('[data-act=cert-design]').click()");
+await poll(()=>evaluate("S.certDesign?.bg===1&&Core.valid(S)"));
+await evaluate("dlg.close();document.documentElement.dataset.theme='light';save(window.certBack);certShow='active';render()");
+records.push('CERT-01: payment as takings, write-off in a booking, release on status change, cancel with and without refund, delete, filter, 12 months, picture with drag (390px and 1440px)');
 records.push('CERT-01 (1–2): create with generated code, partial write-off with remainder and overflow error, search, statuses, validation (390px and 1440px, both themes)');
 records.push('CL-03: select mode, pick-all by filter, no-phone marked, mailing saved with text and counter, send disabled, delete (390px and 1440px, both themes)');
 await evaluate("location.hash='settings'");await delay(100);
@@ -394,6 +460,51 @@ await call('DOM.setFileInputFiles',{nodeId,files:[path.join(dir,backup)]});
 await poll(()=>evaluate("S.clients.some(x=>x.name==='QA Клієнт')&&S.bookings.some(x=>x.status==='cancelled')"));
 if(!await evaluate("S.cardFields?.length===5&&S.bookings.some(x=>x.note)&&S.clientTags[0].name==='VIP'&&S.clients.some(x=>x.tags?.length&&x.fields[S.clientFields[0].id]==='горіхи')"))throw Error('restore loses client tags');
 records.push('File-picker restore recovers clients and booking history');
+
+// UX-41, MSG-02, UX-42: години одним рядком, запит на розсилки, гарячі клавіші й автофокус.
+await evaluate("if(dlg.open)dlg.close();location.hash='settings';render()");
+if(!await evaluate("(()=>{const f=document.querySelector('[data-form=hours]');if(f.querySelector('input').name!=='sameFrom')return false;f.elements.on6.checked=false;const x=f.elements.sameFrom;x.value='08:00';x.dispatchEvent(new Event('input',{bubbles:true}));const all=[0,1,2,3,4,5].every(i=>f.elements['from'+i].value==='08:00')&&f.elements.from6.value!=='08:00';f.elements.from0.value='10:00';f.elements.to0.value='17:00';f.querySelector('[data-act=copy-monday]').click();return all&&f.elements.from5.value==='10:00'&&f.elements.to5.value==='17:00'&&f.elements.sameTo.value==='17:00'})()"))throw Error('same hours for all days');
+await evaluate("document.querySelector('[data-form=hours]').requestSubmit()");
+await poll(()=>evaluate("S.hours.slice(0,6).every(r=>r.from===600&&r.to===1020)&&!S.hours[6]"));
+records.push('Salon hours: one row fills every working day, Monday can be copied');
+if(!await evaluate("(()=>{document.querySelector('[data-act=settings-tab][data-id=clients]').click();const x=document.querySelector('[data-act=msg-request]');if(!x.getClientRects().length)return false;x.click();return /не налаштовано/.test(document.querySelector('#msg-state').textContent)&&contactLink('@dev','a b')==='https://t.me/dev?text=a%20b'&&contactLink('t.me/dev','x').startsWith('https://t.me/dev?')&&contactLink('dev@example.test','x').startsWith('mailto:dev@example.test?subject=')})()"))throw Error('mailing request button');
+records.push('Mailing request: owner sees the button, the message goes by mail or Telegram');
+// Headless Chrome лишає «грубий» вказівник після мобільної емуляції.
+await call('Emulation.setTouchEmulationEnabled',{enabled:false});await call('Emulation.setEmulatedMedia',{features:[{name:'pointer',value:'fine'}]});
+const key=k=>evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'"+k+"',bubbles:true,cancelable:true}))");
+await key('2');await poll(()=>evaluate("location.hash==='#clients'&&document.querySelector('h1').textContent==='Клієнти'"));
+await evaluate("document.querySelector('[name=search]').dispatchEvent(new KeyboardEvent('keydown',{key:'3',bubbles:true}))");
+if(await evaluate("location.hash!=='#clients'"))throw Error('hotkeys must not fire while typing');
+await key('3');await poll(()=>evaluate("location.hash==='#calendar'"));
+await key('1');await poll(()=>evaluate("dlg.open&&document.activeElement.name==='clientSearch'"));
+await evaluate("dlg.close();document.querySelector('.keys-btn').click()");
+if(!await evaluate("document.querySelectorAll('.keys kbd').length===3"))throw Error('hotkey help');
+await evaluate("dlg.close();actions['new-client']()");await poll(()=>evaluate("document.activeElement.name==='name'"));
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+await evaluate("dlg.close();actions['new-client']()");await delay(100);
+if(await evaluate("document.activeElement.matches('input,select,textarea')"))throw Error('390px: the keyboard must not pop up by itself');
+records.push('Hotkeys 1, 2, 3 and autofocus on the desktop only');
+// UX-36, UX-42: кожен розділ і вікна на 390px без прокрутки вбік, цілі від 44px, контраст від 4.5.
+await evaluate("if(dlg.open)dlg.close();(()=>{const n=clone(S);n.clients[0].name='Олександра-Вікторія Довгопрізвищенко-Тестова';const y=C.add(today(),-1);n.bookings.push({...n.bookings[0],id:'past-ui',date:y,start:600,status:'booked'});save(n)})()");
+const go=h=>"location.hash='"+h+"';render()",view=v=>go('calendar')+";document.querySelector('[data-act=view][data-id="+v+"]').click()",tab=t=>go('settings')+";document.querySelector('[data-act=settings-tab][data-id="+t+"]').click();document.querySelectorAll('.day-hours').forEach(x=>x.open=true)";
+const screens=[view('day'),"picked=C.add(today(),-1);render()","picked=today();"+view('agenda'),view('week'),view('team'),go('clients'),"actions['client-card'](S.clients[0].id)",go('staff'),"document.querySelector('.staff-item').click()","actions['new-staff']()",go('services'),"actions['new-service']()",go('economy'),"document.querySelector('.eco-row').click();document.querySelector('[data-act=eco-svc]').click()","actions['new-expense']()",go('certificates'),"actions['new-cert']()",tab('salon'),tab('clients'),tab('data'),view('day')+";bookingDialog()","bookingDialog(S.bookings[0]);db.querySelector('[name=hasDiscount]').click()","actions['edit-book'](S.bookings[0].id)","actions['free-window']()"];
+const probe=()=>{const cv=document.createElement('canvas');cv.width=cv.height=1;const g=cv.getContext('2d',{willReadFrequently:true}),rgba=c=>{g.clearRect(0,0,1,1);g.fillStyle=c;g.fillRect(0,0,1,1);const d=g.getImageData(0,0,1,1).data;return [d[0],d[1],d[2],d[3]/255]},over=(a,b)=>[0,1,2].map(i=>a[i]*a[3]+b[i]*(1-a[3])).concat(1),lum=c=>{const [r,g,b]=c.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b};
+ const bg=e=>{const s=[];for(let x=e;x;x=x.parentElement){const c=rgba(getComputedStyle(x).backgroundColor);if(c[3]){s.push(c);if(c[3]===1)break}}return s.reverse().reduce((q,c)=>over(c,q),[255,255,255,1])};
+ const bad=[],d=document.documentElement;if(d.scrollWidth>d.clientWidth)bad.push('page scrolls sideways by '+(d.scrollWidth-d.clientWidth));
+ for(const e of (dlg.open?dlg:document.body).querySelectorAll('*')){
+  if(!e.checkVisibility({visibilityProperty:true,opacityProperty:true})||e.closest('.visually-hidden')||e.getBoundingClientRect().width<=1)continue;
+  const cs=getComputedStyle(e),who=e.tagName+'.'+e.className+' '+(e.name||'')+' '+e.textContent.trim().slice(0,20);
+  if(e.scrollWidth>e.clientWidth+1&&/auto|scroll/.test(cs.overflowX)&&!e.matches('.calendar-scroll,input,textarea')&&!e.querySelector('.team-week'))bad.push('scrolls sideways: '+who);
+  if(innerWidth<=640&&e.matches('button,a[href],input,select,textarea,summary,label.btn,.works,.check,.checklist label')&&!e.disabled){const r=(e.matches('[type=checkbox],[type=radio]')?e.closest('label')||e:e).getBoundingClientRect();if(r.height<43.5||r.width<43.5)bad.push('small target '+Math.round(r.width)+'x'+Math.round(r.height)+': '+who)}
+  if([...e.childNodes].some(n=>n.nodeType===3&&n.nodeValue.trim())&&!e.closest(':disabled,option')){let a=1;for(let x=e;x;x=x.parentElement)a*=+getComputedStyle(x).opacity;const b=bg(e),c=rgba(cs.color);c[3]*=a;const x=lum(over(c,b).slice(0,3)),y=lum(b.slice(0,3)),px=parseFloat(cs.fontSize),k=(Math.max(x,y)+.05)/(Math.min(x,y)+.05);if(c[3]&&k<(px>=24||px>=18.66&&+cs.fontWeight>=700?3:4.5))bad.push('contrast '+k.toFixed(2)+': '+who)}
+ }
+ return bad.slice(0,5).join('; ')};
+for(const [width,height] of [[390,844],[768,900],[1366,900]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
+ for(const theme of ['light','dark'])for(const js of screens){await evaluate("document.documentElement.dataset.theme='"+theme+"';if(dlg.open)dlg.close();"+js+";0");await delay(40);const bad=await evaluate('('+probe+')()');if(bad)throw Error(width+'px '+theme+' ['+js.slice(-60)+'] '+bad)}}
+await evaluate("if(dlg.open)dlg.close();delete document.documentElement.dataset.theme;picked=today();location.hash='calendar';render()");
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+records.push('All sections and dialogs: no sideways scroll, 44px touch targets and readable contrast on 390, 768 and 1366px in both themes');
+
 
 if(exceptions.length)throw Error(exceptions.join('; '));
 console.log(records.map((r,i)=>(i+1)+'. '+r).join('\n'));

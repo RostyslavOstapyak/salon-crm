@@ -6,7 +6,7 @@ const out=[],delay=ms=>new Promise(r=>setTimeout(r,ms));let child;
 const pass=s=>{out.push(s);console.log(out.length+'. '+s)};
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 (async()=>{const p=await port(),url='http://127.0.0.1:'+p;
- function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TELEGRAM_API:'http://127.0.0.1:'+tgPort,SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
+ function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TELEGRAM_API:'http://127.0.0.1:'+tgPort,SALON_DEV_CONTACT:'@salon_dev',SALON_ALERT_DELAY:'1500',SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
  async function stop(){if(child.exitCode===null&&!child.signalCode){const done=new Promise(r=>child.once('exit',r));child.kill();await done}}
  const request=async(route,{method='GET',cookie='',data,origin=url}={})=>{const h={};if(cookie)h.cookie=cookie;if(method!=='GET'){h.origin=origin;h['Content-Type']='application/json'}
  return fetch(url+route,{method,headers:h,body:method==='GET'?undefined:JSON.stringify(data??{})})};
@@ -32,6 +32,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  await check('/api/team',201,post({name:'reception',password:assistantPassword},owner));
  const [,rec]=await check('/api/login',200,post({name:'reception',password:assistantPassword}));let desk=getCookie(rec);
  await check('/api/team',403,{cookie:desk});pass('Owner creates an individual desk account; desk cannot manage accounts');
+ assert.equal((await check('/api/session',200,{cookie:owner}))[0].user.devContact,'@salon_dev');assert(!('devContact' in (await check('/api/session',200,{cookie:desk}))[0].user));pass('The developer contact for mailing requests reaches the owner only');
  const s=C.sample();assert.equal((await data(owner)).rev,0);
  await check('/api/data',200,put(owner,0,s));assert.equal((await data(desk)).data.clients[0].name,'Анна К.');
  pass('Two independent sessions see the same clients and schedules');
@@ -106,6 +107,16 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
   await attempt(owner,200,d=>{d.clients=d.clients.filter(c=>!['nm','old'].includes(c.id));delete d.noShowLimit});
   pass('Client name, note and no-show limit are checked by the server');}
+ {const copy=v=>JSON.parse(JSON.stringify(v)),put1=async(who,code,change)=>{const v=await data(who),x=copy(v.data);change(x);return check('/api/data',code,put(who,v.rev,x))};
+  await put1(desk,200,d=>{d.clients.push({id:'bd',name:'Іменинник',phone:'',birthday:'05-20'});d.tasks=[{id:'t1',date:'2026-12-01',kind:'call',clientId:'bd',reason:'ask'}]});
+  await put1(owner,422,d=>d.clients.at(-1).birthday='31-31');await put1(owner,422,d=>d.tasks[0].clientId='none');
+  await put1(owner,200,d=>d.staff[0].birthday='1990-05-20');
+  await check('/api/team/role',200,post({name:'reception',role:'cleaner'},owner));
+  const seen=(await data(desk)).data;assert(!seen.tasks&&!/birthday|Іменинник/.test(JSON.stringify(seen)),'tasks and birthdays stay on the server');
+  await put1(desk,403,d=>d.tasks=[{id:'t2',date:'2026-12-01',kind:'todo',text:'x'}]);
+  await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
+  await put1(owner,200,d=>{delete d.tasks;delete d.staff[0].birthday;d.clients=d.clients.filter(c=>c.id!=='bd')});
+  pass('Tasks and birthdays need their rights and are validated');}
  {const cur=await data(owner),t=JSON.parse(JSON.stringify(cur.data));t.cardFields=['phone','note'];
   await check('/api/data',403,put(desk,cur.rev,t));await check('/api/data',200,put(owner,cur.rev,t));
   for(const bad of [['nope'],['phone','phone'],'phone']){const v=await data(owner),x=JSON.parse(JSON.stringify(v.data));x.cardFields=bad;await check('/api/data',422,put(owner,v.rev,x))}
@@ -156,6 +167,16 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
    const c2=JSON.parse(JSON.stringify((await data(owner)).data));c2.certificates.push({...c2.certificates[0],id:'c2',code:'k7m4px'});await check('/api/data',422,put(owner,(await data(owner)).rev,c2));
    const c3=JSON.parse(JSON.stringify((await data(owner)).data));delete c3.certificates;await check('/api/data',403,put(mc,(await data(owner)).rev,c3));
    const c4=JSON.parse(JSON.stringify((await data(owner)).data));c4.certificates=[];await check('/api/data',200,put(owner,(await data(owner)).rev,c4));
+  {const get=async who=>await data(who),copy=x=>JSON.parse(JSON.stringify(x));
+   let v=await get(desk);const base=copy((await get(owner)).data),withCert=copy(v.data);
+   const a=withCert.bookings.find(x=>x.status!=='done');Object.assign(a,{status:'done',pay:'cert',certSum:Math.min(a.price,500)});delete a.discount;
+   withCert.certificates=[...(withCert.certificates||[]),{id:'c5',code:'ACD-EFG',kind:'money',amount:1000,name:'Таємна',paid:{date:a.date,sum:1000},uses:[{date:a.date,amount:a.certSum,booking:a.id}],issued:'2026-12-01',expires:'2027-12-01'}];
+   const broken=copy(withCert);broken.certificates.at(-1).uses=[];await check('/api/data',422,put(desk,v.rev,broken));
+   await check('/api/data',200,put(desk,v.rev,withCert));
+   v=await get(desk);const gone=copy(v.data);gone.certificates=[];await check('/api/data',403,put(desk,v.rev,gone));
+   const voided=copy(v.data);voided.certificates.at(-1).cancelled={date:'2026-12-02',refund:true};await check('/api/data',403,put(desk,v.rev,voided));
+   const term=copy(v.data);term.certMonths=6;await check('/api/data',403,put(desk,v.rev,term));
+   v=await get(owner);const back=copy(v.data);back.bookings=base.bookings;back.certificates=base.certificates;await check('/api/data',200,put(owner,v.rev,back));}
    pass('Certificates: need their own right (403 for master, hidden), code unique, usage cannot exceed face value');}
   {const month=d.slice(0,7),want=C.econ(cur.data,month).staff.find(x=>x.id==='ma');assert(want.rate);
    for(const q of ['','&id=ol','&card=ol&staffId=ol']){const [r]=await check('/api/pay?month='+month+q,200,{cookie:mc});assert.deepEqual(r,{pay:want})}
@@ -339,7 +360,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/monitor',401);await check('/api/monitor',403,{cookie:getCookie(mx)});await check('/api/monitor',403,{...post({},getCookie(mx)),method:'PUT'});
   const set=(body,code=200)=>check('/api/monitor',code,{method:'PUT',cookie:owner,data:body});
   await set({chat:'nope',limitMB:1,limitMs:100},422);await set({chat:'',limitMB:0,limitMs:100},422);
-  const [start0]=await check('/api/monitor',200,{cookie:owner});assert(start0.limitMB===6&&start0.size>0&&start0.clients>0&&start0.bookings>0&&!start0.over.size);
+  const [start0]=await check('/api/monitor',200,{cookie:owner});assert(start0.limitMB===30&&start0.actions===true&&start0.size>0&&start0.clients>0&&start0.bookings>0&&!start0.over.size);
   await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:false,token:'123456789:AAtest_token_for_stub_only_0123456789',chat:'',events:{}}});
   tgLog.length=0;const [hot]=await set({chat:'777000111',limitMB:0.01,limitMs:60000});assert(hot.over.size);
   for(let i=0;i<50&&!tgLog.length;i++)await delay(40);
@@ -348,6 +369,57 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await stop();start();await ready();await data(owner);await delay(200);assert.equal(tgLog.length,1,'once a day, also after restart');
   assert((await check('/api/monitor',200,{cookie:owner}))[0].samples>=1);
   pass('Server monitoring: owner-only, thresholds validated, one Telegram alert per day');}
+ {const json=x=>JSON.parse(JSON.stringify(x)),password='journal-test-only-444444';
+  await check('/api/team',201,post({name:'zhurnal',password},owner));const worker=getCookie((await check('/api/login',200,post({name:'zhurnal',password})))[1]);
+  let cur=await data(owner);const base=json(cur.data),day=C.add(C.dateKey(),21-C.day(C.dateKey()));
+  base.clients.push({id:'jc',name:'Олена Журнал',phone:'0507770001'});
+  const masterId=base.staff.find(C.bookable).id,service=base.services.find(x=>x.staffIds.includes(masterId));
+  const free=C.free(base,masterId,day,service.duration);
+  for(const [id,start] of [['j1',free[0]],['j2',free.find(x=>x>=free[0]+service.duration)]])base.bookings.push({id,clientId:'jc',staffId:masterId,serviceId:service.id,date:day,start,status:'booked',duration:service.duration,price:service.price,serviceName:service.name});
+  await check('/api/data',200,put(owner,cur.rev,base));await check('/api/audit',200,{cookie:owner});
+  assert.equal((await data(owner)).unread,0);assert.equal((await data(worker)).unread,undefined);tgLog.length=0;
+  const cancel=async(who,id)=>{const v=await data(who),n=json(v.data);n.bookings.find(x=>x.id===id).status='cancelled';await check('/api/data',200,put(who,v.rev,n))};
+  await cancel(worker,'j1');await cancel(worker,'j2');
+  assert.equal((await data(owner)).unread,2);assert.equal(tgLog.length,0,'alerts wait to be grouped');
+  for(let i=0;i<80&&!tgLog.length;i++)await delay(50);
+  assert.equal(tgLog.length,1,'two actions, one message');const text=tgLog[0].body.text;
+  assert(tgLog[0].body.chat_id==='777000111'&&text.split('\n').length===3&&/zhurnal: Скасовано запис: Олена Журнал, \d\d\.\d\d о \d\d:\d\d, майстер /.test(text)&&!text.includes('0507770001'),text);
+  await check('/api/audit',403,{cookie:worker});
+  const [j]=await check('/api/audit',200,{cookie:owner});assert(j.audit[0].who==='zhurnal'&&j.audit[0].items[0].important&&j.audit[0].at>j.seen);assert.equal((await data(owner)).unread,0);
+  cur=await data(owner);const gone=json(cur.data);gone.bookings=gone.bookings.filter(x=>x.id!=='j1');await check('/api/data',200,put(owner,cur.rev,gone));
+  const [j2]=await check('/api/audit',200,{cookie:owner});assert(j2.audit[0].who==='Власник'&&j2.audit[0].items[0].important&&j2.audit[0].items[0].text.startsWith('Видалено запис: Олена Журнал'));
+  await delay(1800);assert.equal(tgLog.length,1,'the owner is not told about their own changes');
+  await check('/api/monitor',200,{method:'PUT',cookie:owner,data:{chat:'777000111',limitMB:30,limitMs:60000,actions:false}});
+  cur=await data(owner);const three=json(cur.data);three.bookings.push({...base.bookings.find(x=>x.id==='j1'),id:'j3'});await check('/api/data',200,put(owner,cur.rev,three));
+  await cancel(worker,'j3');await delay(1800);assert.equal(tgLog.length,1,'alerts can be switched off');
+  assert.equal((await data(owner)).unread,1);
+  pass('Journal: plain-language lines with the person, important actions counted for the owner and grouped into one Telegram alert');}
+ {const json=x=>JSON.parse(JSON.stringify(x)),cur=await data(owner),big=json(cur.data);
+  for(let i=0;i<4500;i++)big.clients.push({id:'big'+i,name:'Клієнт',phone:'',note:'x'.repeat(2000)});
+  assert(Buffer.byteLength(JSON.stringify(big))>8500000);
+  await check('/api/data',200,put(owner,cur.rev,big));await check('/api/data',200,put(owner,cur.rev+1,cur.data));
+  await check('/api/login',413,post({name:'owner',password:'x'.repeat(20000)}));
+  pass('A database over 8 MB is still saved; before sign-in only small requests are read');}
+ {const html=await (await request('/')).text();assert(html.includes('rel="manifest"')&&!fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8').includes('manifest'));
+  const m=await request('/manifest.webmanifest');assert.equal(m.headers.get('content-type'),'application/manifest+json; charset=utf-8');
+  const manifest=await m.json();assert(manifest.display==='standalone'&&manifest.start_url==='/');
+  for(const i of manifest.icons)assert.equal((await request(i.src)).headers.get('content-type'),'image/png',i.src);
+  const source=await (await request('/sw.js')).text(),files=JSON.parse(source.match(/FILES=(\[.*?\]),/)[1]);
+  assert(!source.includes('__')&&files.includes('/')&&files.includes('/server-ui.js'));for(const f of files)assert.equal((await request(f)).status,200,f);
+  // The worker is run with a fake cache and network to check what it keeps and what it shows offline.
+  const stores=new Map(),listeners={};let online=true,answer;
+  const caches={open:async n=>{if(!stores.has(n))stores.set(n,new Map());const s=stores.get(n);return {put:async(k,v)=>{s.set(k,v)},match:async k=>s.get(k)?.clone()}},delete:async n=>stores.delete(n)};
+  const self={addEventListener:(k,f)=>listeners[k]=f};
+  require('node:vm').runInNewContext(source,{self,caches,location:{origin:url},URL,Response,Request,fetch:async()=>{if(!online)throw TypeError('offline');return answer()}});
+  const hit=async(route,method='GET')=>{let out;listeners.fetch({request:{url:url+route,method},respondWith:p=>out=p});return out};
+  const reply=(body,status=200)=>{answer=()=>new Response(JSON.stringify(body),{status})};
+  reply({rev:1,user:{name:'owner'}});await hit('/api/data');online=false;
+  const copy=await hit('/api/data');assert(Number(copy.headers.get('X-Salon-Cached'))>0&&(await copy.json()).rev===1);
+  assert.deepEqual(await (await hit('/api/session')).json(),{setup:false,user:{name:'owner'}});
+  await assert.rejects(hit('/api/data','PUT'),/offline/);await assert.rejects(hit('/api/audit'),/offline/);
+  await assert.rejects(hit('/api/logout','POST'),/offline/);await assert.rejects(hit('/api/data'),/offline/);
+  for(const lost of [()=>reply({},401),()=>reply({setup:false,user:null})]){online=true;reply({rev:2,user:{}});await hit('/api/data');lost();await hit('/api/session');assert(!stores.has('salon-data'))}
+  pass('Installable app: manifest, icons, versioned cache; offline shows the last data only until sign-out');}
  const bt=spawn(process.execPath,['--expose-internals',path.join(__dirname,'qa-browser.cjs')],{env:{...process.env,SALON_TEST_ORIGIN:url},stdio:'inherit',windowsHide:true});
  const bc=await new Promise(r=>bt.once('exit',r));assert.equal(bc,0,'Browser tests');
  console.log('PASS '+out.length);

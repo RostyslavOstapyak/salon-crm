@@ -78,7 +78,7 @@ function bookingView(a){
  const c=find(S.clients,a.clientId),row=(k,v)=>'<p><span class="muted">'+k+':</span> '+v+'</p>',mine=ownCard(a.staffId);
  const quick=can('bookEdit')&&mine?QUICK.filter(([k])=>k==='confirmed'?a.status==='booked':C.active(a)).map(([k,l])=>b(l,'set-status',a.id+'|'+k,k==='confirmed'?'primary':'')).join(''):'';
  const tools=quick+(movable(a)?b('Перенести','move-start',a.id):'')+(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
- openDialog('Запис',row('Клієнт',esc(c?.name||(can('clientView')&&C.telShow(c?.phone))||'—')+' '+noShowBadge(a.clientId))+row('Телефон',can('clientView')&&c?.phone?'<a href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">'+esc(C.telShow(c.phone))+'</a>':'—')+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(can('serviceView')||can('economy')?row('Сума',fmt(C.due(a))+(a.discount?' <span class="muted">(за прайсом '+fmt(a.price)+')</span>':'')+(a.pay?' · '+C.payMethods[a.pay]:'')):'')+(tools?'<div class="form-actions">'+tools+'</div>':''));
+ openDialog('Запис',row('Клієнт',esc(c?.name||(can('clientView')&&C.telShow(c?.phone))||'—')+' '+noShowBadge(a.clientId))+row('Телефон',can('clientView')&&c?.phone?'<a href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">'+esc(C.telShow(c.phone))+'</a>':'—')+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(can('serviceView')||can('economy')?row('Сума',fmt(C.due(a))+(a.discount?' <span class="muted">(за прайсом '+fmt(a.price)+')</span>':'')+(a.pay?' · '+C.payMethods[a.pay]+(a.certSum!==undefined?' '+fmt(a.certSum):''):'')):'')+(tools?'<div class="form-actions">'+tools+'</div>':''));
 }
 const byPriority=(a,b)=>(a.priority||100)-(b.priority||100);
 // Most booked service first; ties keep the list order.
@@ -98,6 +98,7 @@ function useVisit(f,a,auto){
 }
 function chooseClient(f,id){
  f.elements.clientId.value=id;
+ if(f.dataset.form!=='book')return clientFields(f);
  const a=!f.dataset.id&&!f.dataset.touched&&lastVisits(id,1)[0];
  if(a)useVisit(f,a,true);else bookingFields(f,find(S.bookings,f.dataset.id));
 }
@@ -131,7 +132,8 @@ function bookingDialog(old=null,staffId='',start=null,preset={}){
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
  field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
  '<label class="check full"><input type="checkbox" name="hasDiscount"'+(old?.discount?' checked':'')+'> Знижка</label><div id="discount-box" class="form-grid full">'+field('Знижка',input('discountValue','number',old?.discount?.value??'','min="0.01" step="0.01"'))+field('Одиниця',select('discountType',opt('sum','грн',old?.discount?.type)+opt('pct','%',old?.discount?.type)))+'</div><p id="to-pay" class="full" role="status"></p>'+
- field('Оплата',select('pay',opt('','Не вказано',old?.pay||'')+Object.entries(C.payMethods).map(([k,v])=>opt(k,v,old?.pay)).join('')),true)+
+ field('Оплата',select('pay',opt('','Не вказано',old?.pay||'')+Object.entries(C.payMethods).filter(([k])=>k!=='cert'||can('certEdit')||old?.pay==='cert').map(([k,v])=>opt(k,v,old?.pay)).join('')),true)+
+ (can('certEdit')?'<div id="cert-box" class="form-grid full" hidden>'+field('Код сертифіката',input('certCode','text',linkedCert(old)?.code||'','maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="ABC-234"'))+field('Списати, грн',input('certSum','number',old?.certSum??'','min="0.01" step="0.01" placeholder="усе можливе"'))+'<p id="cert-info" class="full" role="status"></p></div>':'')+
  '<label class="field full">Нотатка<textarea name="note" rows="2" maxlength="200">'+esc(old?.note||'')+'</textarea></label>'+'<div class="full"><div id="slot-hints" class="slots"></div><p id="slot-why" class="slot-why" role="status"></p><div class="slots">'+b('Найближче вільне','form-free','','tiny')+'<span id="form-free" class="slots"></span></div></div>',old?'Зберегти зміни':'Створити запис'));
  if(!client&&!S.clients.length&&can('clientEdit'))db.querySelector('[name=clientId]').value='__new';
  const f=db.querySelector('form');
@@ -151,8 +153,22 @@ function clientPicker(f){
  out.innerHTML=found.map(c=>row(label(c),c.id)).join('')+(q&&!found.length?empty('Клієнтів не знайдено.'):'')+(can('clientEdit')?row('+ Новий клієнт','__new'):'');
 }
 function visitPicks(f,id){
- const l=f.dataset.id?[]:lastVisits(id).filter(a=>find(S.services,a.serviceId));
+ const l=f.dataset.form!=='book'||f.dataset.id?[]:lastVisits(id).filter(a=>find(S.services,a.serviceId));
  return l.length?'<div class="slots visit-picks"><span class="muted">Останні візити:</span>'+l.map(a=>b(visitText(a),'use-visit',a.id,'tiny')).join('')+'</div>':'';
+}
+const linkedCert=a=>a&&(S.certificates||[]).find(c=>c.uses?.some(u=>u.booking===a.id));
+// Що покриє введений код: рахується на копії, тим самим правилом, що й під час збереження.
+function certInfo(f,a){
+ const box=f.querySelector('#cert-box');if(!box)return;
+ const on=f.elements.pay.value==='cert',done=f.elements.status.value==='done',out=box.querySelector('#cert-info'),code=f.elements.certCode.value.trim();
+ box.hidden=!on;box.style.display=on?'grid':'none';
+ for(const el of [f.elements.certCode,f.elements.certSum])el.closest('label').hidden=!done;
+ if(!on)return;
+ if(!done)return void(out.textContent='Сертифікат списується, коли запис «Завершено».');
+ const c=code&&C.certByCode(S,code);f.elements.certSum.closest('label').hidden=c?.kind==='service';
+ if(!code)return void(out.textContent='Введіть код із сертифіката.');
+ const sum=f.elements.certSum.value,v={...a,id:f.dataset.id||'new',date:f.elements.date.value,status:'done',pay:'cert',...(sum?{certSum:Number(sum)}:{})},p=C.certApply(clone(S),v,code);
+ out.textContent=p||(c.kind==='service'?'Сертифікат на послугу «'+c.service+'»':'Спишеться '+fmt(v.certSum)+', на сертифікаті лишиться '+fmt(C.money(C.certLeft(c)+(c.uses||[]).reduce((n,u)=>n+(u.booking===v.id?u.amount:0),0)-v.certSum)))+(C.due(v)>v.certSum?'. Доплата: '+fmt(C.money(C.due(v)-v.certSum)):'')+(c.paid?'.':'. Увага: сертифікат не оплачений.');
 }
 // Скільки коштує вибрана в формі послуга з урахуванням знижки.
 function toPay(f,old){
@@ -160,14 +176,18 @@ function toPay(f,old){
  box.hidden=!on;box.style.display=on?'grid':'none';
  const srv=find(S.services,f.elements.serviceId.value),price=old&&old.serviceId===srv?.id?old.price:srv?.price||0;
  const value=Number(f.elements.discountValue.value),a={price,discount:on&&value>0?{type:f.elements.discountType.value,value}:undefined};
+ certInfo(f,a);
  f.querySelector('#to-pay').innerHTML=C.due(a)<0||a.discount?.type==='pct'&&value>100?'Знижка більша за суму.':'До сплати: <strong>'+fmt(C.due(a))+'</strong>';
 }
-function bookingFields(f,old){
- toPay(f,old);
+// Вибір клієнта й поля нової картки: спільні для запису та «Передзвонити».
+function clientFields(f){
  clientPicker(f);
  const inf=f.querySelector('#new-client-fields'), newClient=f.elements.clientId.value==='__new';
  inf.hidden=!newClient; inf.style.display=newClient?'grid':'none';
- 
+}
+function bookingFields(f,old){
+ toPay(f,old);
+ clientFields(f);
  const srv=find(S.services,f.elements.serviceId.value);
  const validStaff=x=>srv?.staffIds.includes(x.id)||(old?.serviceId===srv?.id&&old?.staffId===x.id);
  const m=f.elements.staffId, prev=m.value;
@@ -210,7 +230,14 @@ forms['book']=(fd,next,id)=>{
   }
   const shifted=!old||old.date!==date||old.start!==start||old.staffId!==staffId||old.serviceId!==serviceId;
   if(C.occupies(v)&&(shifted||!C.occupies(old))){const p=C.slotProblem(next,v);if(p)throw Error(p)}
-  if(old){Object.assign(old,v);for(const k of ['note','pay','discount'])if(!(k in v))delete old[k]}else next.bookings.push(v);
+  // Без права на сертифікати форма не має полів: наявне списання лишається, як було.
+  const box=fd.has('certCode'),code=String(fd.get('certCode')||'').trim(),sum=fd.get('certSum');
+  if(box){
+   if(v.pay==='cert'&&stat==='done'&&!code&&!(old?.pay==='cert'&&old.status==='done'&&old.certSum===undefined))throw Error('Введіть код сертифіката.');
+   if(code&&sum)v.certSum=Number(sum);
+   const p=C.certApply(next,v,code);if(p)throw Error(p);
+  }else if(old?.certSum!==undefined&&v.pay==='cert'&&stat==='done')v.certSum=old.certSum;
+  if(old){Object.assign(old,v);for(const k of ['note','pay','discount','certSum'])if(!(k in v))delete old[k]}else next.bookings.push(v);
   picked=date;
  };
 Object.assign(actions,{
@@ -242,7 +269,7 @@ Object.assign(actions,{
   // What was searched for starts the new card.
   if(v==='__new'&&q)f.elements[/^[\d\s()+-]+$/.test(q)?'inlinePhone':'inlineName'].value=q;
   chooseClient(f,v);
-  (v==='__new'?f.elements[f.elements.inlineName.value?'inlinePhone':'inlineName']:v?f.elements.serviceId:f.elements.clientSearch).focus();
+  (v==='__new'?f.elements[f.elements.inlineName.value?'inlinePhone':'inlineName']:v?f.elements.serviceId||f.elements.reason:f.elements.clientSearch).focus();
  },
  'free-window':freeDialog,
  'free-book':v=>{const [date,n,m]=v.split('|'),serviceId=db.querySelector('[name=freeService]').value;bookingDialog(null,m,Number(n),{date,serviceId})},
@@ -271,9 +298,9 @@ document.addEventListener('change',e=>{
  if(f&&e.target.name==='staffId')f.dataset.own=e.target.value?'1':'';
  if(f&&['serviceId','staffId','date'].includes(e.target.name))f.querySelector('#form-free').innerHTML='';
  if(f&&e.target.name==='start')f.dataset.timed='1';
- if(f&&['clientId','serviceId','staffId','date','start','status','hasDiscount','discountType'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
+ if(f&&['clientId','serviceId','staffId','date','start','status','hasDiscount','discountType','pay','certCode','certSum'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
 });
 document.addEventListener('change',e=>{if(['freeService','freeStaff'].includes(e.target.name))freeList()});
-document.addEventListener('input',e=>{if(e.target.name==='discountValue')toPay(e.target.form,find(S.bookings,e.target.form.dataset.id));if(e.target.name==='clientSearch')clientPicker(e.target.form)});
+document.addEventListener('input',e=>{if(['discountValue','certCode','certSum'].includes(e.target.name))toPay(e.target.form,find(S.bookings,e.target.form.dataset.id));if(e.target.name==='clientSearch')clientPicker(e.target.form)});
 // Enter in the search takes the first match instead of submitting the booking.
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.name==='clientSearch'){e.preventDefault();e.target.form.querySelector('#client-found button')?.click()}});

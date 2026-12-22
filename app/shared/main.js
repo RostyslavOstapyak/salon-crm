@@ -49,6 +49,15 @@ document.addEventListener('click',async e=>{
 });
 if(!window.SalonServer?.user.card)$('[data-nav=me]')?.remove();
 phoneNav();
+// Гарячі клавіші на ПК: лише цифри, і лише коли курсор не в полі вводу.
+const hotkeys=[['1','Новий запис','bookEdit',()=>bookingDialog()],['2','Клієнти','clientView',()=>location.hash='clients'],['3','Календар','bookView',()=>location.hash='calendar']];
+actions.hotkeys=()=>openDialog('Гарячі клавіші','<dl class="keys">'+hotkeys.filter(k=>can(k[2])).map(k=>'<dt><kbd>'+k[0]+'</kbd></dt><dd>'+k[1]+'</dd>').join('')+'</dl><p class="sub">Працюють, коли курсор не в полі вводу.</p>');
+$('.sidebar .local')?.insertAdjacentHTML('beforeend',b('Гарячі клавіші','hotkeys','','tiny keys-btn'));
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||dlg.open||e.target.closest?.('input,select,textarea,[contenteditable]'))return;
+ const k=hotkeys.find(k=>k[0]===e.key);if(!k||!can(k[2]))return;
+ e.preventDefault();k[3]();
+});
 window.salonFresh=(data)=>{S=data};
 window.salonRefresh=(data)=>{S=data;render()};
 addEventListener('hashchange',render);addEventListener('resize',fitCalendar);setInterval(nowLine,30000);

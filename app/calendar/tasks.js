@@ -1,0 +1,63 @@
+'use strict';
+// Справи: непідтверджені візити, конфлікти, дзвінки, довільні справи та дні народження.
+const canTasks=()=>can('bookEdit')&&!ownOnly();
+const callReasons={time:'Хоче час, якого немає',ask:'Уточнити'};
+const shortDate=d=>d.slice(8)+'.'+d.slice(5,7);
+const telLink=p=>p?' <a href="tel:'+esc(p.replace(/[^\d+]/g,''))+'">'+esc(C.telShow(p))+'</a>':'';
+function taskRow(title,phone,reason,lines,buttons,late){
+ return '<div class="entry"><div class="entry-data"><strong>'+esc(title)+'</strong>'+telLink(phone)+'<p class="sub"><span class="badge'+(late?' bad':'')+'">'+esc(reason)+'</span> '+lines.filter(Boolean).map(esc).join(' · ')+'</p></div><div class="actions">'+buttons+'</div></div>';
+}
+// One row per open task: the list and the counter share it.
+function taskRows(){
+ const t=today(),clientPhone=c=>can('clientView')&&c?.phone||'',done=(v,title)=>b('Готово','task-done',v,'tiny'+(title?' primary':''));
+ const manual=(S.tasks||[]).filter(x=>x.kind!=='bday'&&!x.done).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{
+  if(x.kind==='call'){const c=find(S.clients,x.clientId);return taskRow(c?.name||C.telShow(clientPhone(c))||'Клієнт',clientPhone(c),callReasons[x.reason],[x.note,'додано '+shortDate(x.date)],done(x.id,true))}
+  const late=x.due&&x.due<t;
+  return taskRow(x.text,'',late?'Прострочено':'Справа',[x.staffId&&nameOf(S.staff,x.staffId),x.due&&'на '+shortDate(x.due),'додано '+shortDate(x.date)],done(x.id,true),late);
+ });
+ const births=C.birthdays(S,t).filter(x=>can(x.kind==='client'?'clientView':'teamView')).map(x=>taskRow('День народження: '+(x.person.name||C.telShow(x.person.phone)),x.person.phone,x.date===t?'Сьогодні':'Завтра',[x.kind==='staff'&&'співробітник'],done(x.key,true)));
+ const clash=C.impacted(S),ids=new Set(clash.map(a=>a.id));
+ const visits=clash.concat(S.bookings.filter(a=>a.status==='booked'&&a.date>=t&&!ids.has(a.id))).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start).map(a=>{
+  const c=find(S.clients,a.clientId),bad=ids.has(a.id);
+  return taskRow(c?.name||'—',clientPhone(c),bad?'Конфлікт запису':'Не підтвердив візит',[bad&&C.reason(S,a),a.serviceName,nameOf(S.staff,a.staffId),dateLabel(a.date)+' · '+C.time(a.start)],(a.status==='booked'?b('Підтверджено','confirm-book',a.id,'tiny'+(bad?'':' primary')):'')+(bad?b('Відкрити запис','edit-book',a.id,'tiny primary'):''),bad);
+ });
+ return manual.concat(births,visits);
+}
+const callChip=()=>canTasks()?'<button type="button" class="chip-btn" data-act="call-list">Справи: <strong>'+taskRows().length+'</strong></button>':'';
+function callList(){
+ if(!canTasks())return;
+ openDialog('Справи','<div class="actions">'+b('+ Передзвонити','task-call')+b('+ Справа','task-todo')+'</div><div class="call-list">'+(taskRows().join('')||empty('Незакритих справ немає.'))+'</div>');
+}
+function callDialog(){
+ openDialog('Передзвонити',form('task-call','','<div class="field full">Клієнт'+input('clientId','hidden','')+input('clientSearch','search','','placeholder="'+(can('clientView')?'Ім’я або телефон':'Ім’я клієнта')+'" aria-label="Пошук клієнта" autocomplete="off"')+'<div id="client-found"></div></div>'+
+  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',nameInput('inlineName',''))+field('Телефон',phoneInput('inlinePhone',''))+'</div>'+
+  field('Причина',select('reason',Object.entries(callReasons).map(([k,l])=>opt(k,l,'time')).join('')),true)+field('Нотатка',input('note','text','','maxlength="200" placeholder="хоче суботу після обіду"'),true),'Додати'));
+ clientFields(db.querySelector('form'));
+}
+function todoDialog(){
+ openDialog('Нова справа',form('task-todo','',field('Що зробити',input('text','text','','required maxlength="200" placeholder="замовити матеріали"'),true)+field('Виконавець',select('staffId',opt('','Не вказано','')+S.staff.filter(m=>!m.left).map(m=>opt(m.id,m.name,'')).join('')))+field('Дата',input('due','date','')),'Додати'));
+}
+const addTask=(next,v)=>{if(!canTasks())throw Error('Недостатньо прав.');(next.tasks??=[]).push({id:C.id(),date:today(),...v})};
+forms['task-call']=(fd,next)=>{
+ let clientId=fd.get('clientId');if(!clientId)throw Error('Виберіть наявного клієнта або створіть нового.');
+ if(clientId==='__new'){if(!can('clientEdit'))throw Error('Недостатньо прав.');const c={id:C.id(),...cleanClient(next,fd.get('inlineName'),fd.get('inlinePhone'))};next.clients.push(c);clientId=c.id}
+ const note=String(fd.get('note')||'').trim();addTask(next,{kind:'call',clientId,reason:fd.get('reason'),...(note&&{note})});
+};
+forms['task-todo']=(fd,next)=>{
+ const text=String(fd.get('text')||'').trim(),staffId=fd.get('staffId'),due=fd.get('due');if(!text)throw Error('Напишіть, що зробити.');
+ addTask(next,{kind:'todo',text,...(staffId&&{staffId}),...(due&&{due})});
+};
+async function setTask(id,closed){
+ if(!canTasks())return;
+ const n=clone(S),x=find(n.tasks??=[],id);
+ if(id.startsWith('bd-'))n.tasks=closed?n.tasks.concat({id,kind:'bday',date:today(),done:today()}):n.tasks.filter(y=>y.id!==id);
+ else if(!x)return;else if(closed)x.done=today();else delete x.done;
+ await saveNow(n);render();
+}
+Object.assign(actions,{
+ 'call-list':callList,
+ 'task-call':callDialog,
+ 'task-todo':todoDialog,
+ 'task-done':async v=>{await setTask(v,true);callList();notify('Справу закрито.');$('#toast').insertAdjacentHTML('beforeend',' '+b('Повернути','task-undo',v,'tiny'))},
+ 'task-undo':async v=>{$('#toast').textContent='';await setTask(v,false);if(dlg.open)callList()}
+});
