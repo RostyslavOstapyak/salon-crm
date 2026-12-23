@@ -63,6 +63,8 @@ async function journalDialog(){
  person.onchange=select.onchange=show;show();
 }
 function login(setup){
+ // Незавершений запис не лишається для наступного користувача пристрою.
+ localStorage.removeItem('salon-crm-draft');
  sidebar.hidden=true;sidebar.style.display='none';document.querySelector('.layout').style.display='block';app.style.margin='auto';app.style.maxWidth='500px';app.style.paddingTop='min(15vh,120px)';
  app.innerHTML='<p class="eyebrow">Розклад · CRM для салону</p><h1>'+(setup?'Перший запуск':'Вхід для команди')+'</h1><section class="panel"><p class="sub">'+(setup?'Створіть власника. Код першого входу показано у вікні сервера і файлі server-data/setup-code.txt.':'Введіть свій робочий логін і пароль.')+'</p><form class="form-grid">'+
  (setup?input('Код першого входу','code','text','autocomplete="off" maxlength="36"'):'')+

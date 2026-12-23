@@ -12,6 +12,7 @@ function taskRows(){
  const t=today(),clientPhone=c=>can('clientView')&&c?.phone||'',done=(v,title)=>b('Готово','task-done',v,'tiny'+(title?' primary':''));
  const manual=(S.tasks||[]).filter(x=>x.kind!=='bday'&&!x.done).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>{
   if(x.kind==='call'){const c=find(S.clients,x.clientId);return taskRow(c?.name||C.telShow(clientPhone(c))||'Клієнт',clientPhone(c),callReasons[x.reason],[x.note,'додано '+shortDate(x.date)],done(x.id,true))}
+  if(x.kind==='request')return requestRow(x);
   const late=x.due&&x.due<t;
   return taskRow(x.text,'',late?'Прострочено':'Справа',[x.staffId&&nameOf(S.staff,x.staffId),x.due&&'на '+shortDate(x.due),'додано '+shortDate(x.date)],done(x.id,true),late);
  });
@@ -19,10 +20,22 @@ function taskRows(){
  const clash=C.impacted(S),ids=new Set(clash.map(a=>a.id));
  const visits=clash.concat(S.bookings.filter(a=>a.status==='booked'&&a.date>=t&&!ids.has(a.id))).sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start).map(a=>{
   const c=find(S.clients,a.clientId),bad=ids.has(a.id);
-  return taskRow(c?.name||'—',clientPhone(c),bad?'Конфлікт запису':'Не підтвердив візит',[bad&&C.reason(S,a),a.serviceName,nameOf(S.staff,a.staffId),dateLabel(a.date)+' · '+C.time(a.start)],(a.status==='booked'?b('Підтверджено','confirm-book',a.id,'tiny'+(bad?'':' primary')):'')+(bad?b('Відкрити запис','edit-book',a.id,'tiny primary'):''),bad);
+  return taskRow(c?.name||'—',clientPhone(c),bad?'Конфлікт запису':a.online?'Новий онлайн-запис':'Не підтвердив візит',[bad&&C.reason(S,a),a.serviceName,nameOf(S.staff,a.staffId),dateLabel(a.date)+' · '+C.time(a.start)],(a.status==='booked'?b('Підтверджено','confirm-book',a.id,'tiny'+(bad?'':' primary')):'')+(bad?b('Відкрити запис','edit-book',a.id,'tiny primary'):''),bad);
  });
  const buy=supplyList().filter(x=>x.buy).map(x=>taskRow('Купити: '+x.name,'','Витратники',[x.note],canSupply()?done('sup-'+x.id,true):''));
  return manual.concat(buy,births,visits);
+}
+// Заявка з сайту: слот не займає, чекає, поки салон запише або закриє.
+function requestRow(x){
+ const c=can('clientView')&&S.clients.find(c=>C.phone(c.phone)===C.phone(x.phone)),srv=S.services.find(v=>v.id===x.serviceId),m=S.staff.find(v=>v.id===x.staffId);
+ const sent=x.at?new Date(x.at):null;
+ return taskRow(x.name,can('clientView')?x.phone:'','Заявка з сайту',[c&&c.name.trim().toLowerCase()!==x.name.toLowerCase()&&'у базі: '+c.name,srv?.name||'послуга не вибрана',m&&'майстер: '+m.name,x.want&&'бажана дата '+shortDate(x.want),x.part&&C.dayParts[x.part],x.comment&&'«'+x.comment+'»','надіслано '+(sent?shortDate(C.dateKey(sent))+' о '+C.time(sent.getHours()*60+sent.getMinutes()):shortDate(x.date))],b('Записати','request-book',x.id,'tiny primary')+b('Закрити','task-done',x.id,'tiny'));
+}
+function bookRequest(id){
+ const x=find(S.tasks||[],id);if(!canTasks()||!x||x.done)return;
+ const phone=can('clientView')?x.phone:'',c=phone&&S.clients.find(c=>C.phone(c.phone)===C.phone(phone));
+ const srv=S.services.find(v=>v.id===x.serviceId),master=masters().find(m=>m.id===x.staffId&&!m.left&&(!srv||srv.staffIds.includes(m.id)));
+ bookingDialog(null,master?.id||'',null,{requestId:x.id,clientId:c?.id||(can('clientEdit')?'__new':''),name:x.name,phone,note:x.comment||'',...(srv&&{serviceId:srv.id}),...(x.want&&x.want>=today()&&{date:x.want})});
 }
 const callChip=()=>canTasks()?'<button type="button" class="chip-btn" data-act="call-list">Справи: <strong>'+taskRows().length+'</strong></button>':'';
 function callList(){
@@ -60,6 +73,7 @@ async function setTask(id,closed){
 }
 Object.assign(actions,{
  'call-list':callList,
+ 'request-book':bookRequest,
  'task-call':callDialog,
  'task-todo':todoDialog,
  'task-done':async v=>{await setTask(v,true);callList();notify('Справу закрито.');$('#toast').insertAdjacentHTML('beforeend',' '+b('Повернути','task-undo',v,'tiny'))},

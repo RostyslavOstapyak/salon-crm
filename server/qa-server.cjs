@@ -6,7 +6,8 @@ const out=[],delay=ms=>new Promise(r=>setTimeout(r,ms));let child;
 const pass=s=>{out.push(s);console.log(out.length+'. '+s)};
 async function port(){const s=net.createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p}
 (async()=>{const p=await port(),url='http://127.0.0.1:'+p;
- function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TELEGRAM_API:'http://127.0.0.1:'+tgPort,SALON_DEV_CONTACT:'@salon_dev',SALON_ALERT_DELAY:'1500',SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
+ let onlineLimits='1000,100,200';
+ function start(){child=spawn(process.execPath,[path.join(__dirname,'server.cjs')],{env:{...process.env,SALON_DATA_DIR:dir,SALON_HOST:'127.0.0.1',SALON_PORT:String(p),SALON_ORIGIN:url,SALON_TELEGRAM_API:'http://127.0.0.1:'+tgPort,SALON_DEV_CONTACT:'@salon_dev',SALON_ALERT_DELAY:'1500',SALON_ONLINE_LIMITS:onlineLimits,SALON_TLS_CERT:'',SALON_TLS_KEY:''},stdio:'ignore',windowsHide:true})}
  async function stop(){if(child.exitCode===null&&!child.signalCode){const done=new Promise(r=>child.once('exit',r));child.kill();await done}}
  const request=async(route,{method='GET',cookie='',data,origin=url}={})=>{const h={};if(cookie)h.cookie=cookie;if(method!=='GET'){h.origin=origin;h['Content-Type']='application/json'}
  return fetch(url+route,{method,headers:h,body:method==='GET'?undefined:JSON.stringify(data??{})})};
@@ -20,6 +21,86 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
  await new Promise(r=>tgStub.listen(tgPort,'127.0.0.1',r));tgStub.unref();
  const getCookie=r=>r.headers.get('set-cookie').split(';')[0];
  const ownerPassword='owner-test-only-246810',assistantPassword='reception-test-only-246810';
+ async function onlineBooking(){
+  const json=x=>JSON.parse(JSON.stringify(x)),before=json((await data(owner)).data);
+  const own=async change=>{const v=await data(owner),x=json(v.data);change(x);await check('/api/data',200,put(owner,v.rev,x))};
+  const replace=next=>own(x=>{for(const k of Object.keys(x))delete x[k];Object.assign(x,next)});
+  const key=()=>require('node:crypto').randomBytes(16).toString('hex');
+  const send=(code,body,opts={})=>check('/api/book',code,{method:'POST',data:{key:key(),...body},...opts}).then(r=>r[0]);
+  const seed=C.sample();seed.bookings=[];seed.tasks=[];seed.online={on:false,days:30,lead:2,prices:true,phone:'+380441234567',address:'вул. Тестова, 1'};
+  await replace(seed);
+  await check('/api/book',404);await check('/api/book/slots?service=a&staff=b&date=2026-01-01',404);await send(404,{name:'Ян',phone:'0671112233'});
+  assert((await (await request('/book')).text()).includes('book.js'));
+  await own(x=>{x.online.on=true});
+  const [cat]=await check('/api/book',200);
+  assert.deepEqual(Object.keys(cat).sort(),['first','last','prices','salon','services','staff']);
+  assert.deepEqual(Object.keys(cat.salon).sort(),['address','name','phone']);
+  for(const v of cat.services)assert(Object.keys(v).every(k=>['id','name','duration','price','image','staffIds'].includes(k)));
+  for(const m of cat.staff)assert.deepEqual(Object.keys(m).sort(),['id','name']);
+  assert(!JSON.stringify(cat).includes(C.phone(seed.clients[0].phone)));
+  const srv=cat.services[0],master=srv.staffIds[0];
+  let date=cat.first,times=[];
+  for(let i=0;i<20&&times.length<4;i++){date=C.add(cat.first,i+1);times=(await check('/api/book/slots?service='+srv.id+'&staff='+master+'&date='+date,200))[0].times}
+  assert.deepEqual(times,C.onlineSlots((await data(owner)).data,master,date,srv.duration).map(C.time));
+  const pick=t=>({serviceId:srv.id,staffId:master,date,time:t});
+  await send(403,{name:'Ян',phone:'0671112233'},{origin:'http://evil.example'});
+  await send(413,{name:'Ян',phone:'0671112233',comment:'x'.repeat(20000)});
+  assert.equal((await send(422,{name:'123',phone:'0671112233'})).field,'name');
+  assert.equal((await send(422,{name:'Ян',phone:'12345'})).field,'phone');
+  await send(422,{name:'Ян',phone:'0671112233',date:C.add(cat.last,1)});
+  const rev=(await data(owner)).rev,stale=json((await data(owner)).data),k=key();
+  const first=await send(200,{key:k,name:'Нова Клієнтка',phone:'067 111 22 33',comment:'біля вікна',price:1,status:'done',clientId:seed.clients[0].id,...pick(times[0])});
+  assert.deepEqual(first,{ok:true,kind:'booking'});
+  let v=await data(owner),a=v.data.bookings[0],service=v.data.services.find(x=>x.id===srv.id);
+  assert(v.rev===rev+1&&a.price===service.price&&a.status==='booked'&&a.online&&a.clientId!==seed.clients[0].id&&a.note==='біля вікна');
+  await check('/api/data',409,put(owner,rev,stale));
+  await send(200,{key:k,name:'Нова Клієнтка',phone:'0671112233',...pick(times[0])});assert.equal((await data(owner)).data.bookings.length,1,'a repeat adds nothing');
+  assert.equal((await send(409,{name:'Інша',phone:'0672223344',...pick(times[0])})).field,'time');
+  const free=(await check('/api/book/slots?service='+srv.id+'&staff='+master+'&date='+date,200))[0].times;
+  const race=await Promise.all(['0673330001','0673330002'].map(phone=>request('/api/book',{method:'POST',data:{key:key(),name:'Ян',phone,...pick(free[0])}})));
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  // Наявний клієнт: та сама відповідь, картка не змінюється й не дублюється.
+  const old=seed.clients[0],count=(await data(owner)).data.clients.length;
+  const later=(await check('/api/book/slots?service='+srv.id+'&staff='+master+'&date='+date,200))[0].times;
+  assert.deepEqual(await send(200,{name:'Інше Ім’я',phone:old.phone,...pick(later.at(-1))}),{ok:true,kind:'booking'});
+  v=await data(owner);a=v.data.bookings.at(-1);assert(v.data.clients.length===count&&a.clientId===old.id&&a.onlineName==='Інше Ім’я'&&v.data.clients.find(c=>c.id===old.id).name===old.name);
+  pass('Online booking: off by default, allowlisted catalog, server takes price and status, one slot goes to one client');
+
+  assert.deepEqual(await send(200,{name:'<img src=x onerror=alert(1)>',phone:'0674440000',part:'evening',comment:'після роботи'}),{ok:true,kind:'request'});
+  v=await data(owner);let ask=v.data.tasks[0];assert(ask.kind==='request'&&ask.part==='evening'&&ask.phone==='+380674440000'&&v.data.clients.length===count&&v.data.bookings.length===3);
+  await send(200,{name:'Ян',phone:'0674440000'});let snap=(await data(owner)).rev;
+  assert.match((await send(422,{name:'Ян',phone:'0674440000'})).error,/Зателефонуйте/);
+  await send(200,{name:'Бот',phone:'0675550000',website:'http://spam'});assert.equal((await data(owner)).rev,snap,'limit and honeypot change nothing');
+  await own(x=>{x.services.find(s=>s.id===srv.id).noOnline=true});
+  await send(422,{name:'Ян',phone:'0676660000',...pick(times[1])});assert(!(await check('/api/book',200))[0].services.some(s=>s.id===srv.id));
+  await own(x=>{delete x.services.find(s=>s.id===srv.id).noOnline});
+  pass('Online requests: stored for «Справи», limited per phone, honeypot and hidden services refused');
+
+  const [{roles}]=await check('/api/team',200,{cookie:owner});
+  await check('/api/team',201,post({name:'onlineqa',password:'online-test-only-135790',role:'admin'},owner));
+  const oq=getCookie((await check('/api/login',200,post({name:'onlineqa',password:'online-test-only-135790'})))[1]);
+  const set=async on=>{const l=json(roles);l.find(r=>r.id==='admin').perms=Object.fromEntries(C.permKeys.map(k=>[k,on.includes(k)]));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:l}})};
+  await set(['bookView','bookOwn']);v=await data(oq);assert(!('tasks' in v.data));
+  let x=json(v.data);x.tasks=[];await check('/api/data',403,put(oq,v.rev,x));
+  await set(['bookView','bookEdit']);v=await data(oq);assert(v.data.tasks.every(t=>t.phone==='—'));
+  x=json(v.data);x.online={...x.online,on:false};await check('/api/data',403,put(oq,v.rev,x));
+  x=json(v.data);x.tasks[0].done=C.dateKey();await check('/api/data',200,put(oq,v.rev,x));
+  assert.equal((await data(owner)).data.tasks[0].phone,'+380674440000','a role without client access keeps the stored phone');
+  await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});await check('/api/team/disable',200,post({name:'onlineqa'},owner));
+  const [{audit}]=await check('/api/audit',200,{cookie:owner});
+  const web=audit.filter(e=>e.by==='Онлайн');assert(web.length===5&&!JSON.stringify(web).includes('674440000')&&!web.some(e=>(e.items||[]).some(i=>i.important)));
+  const files=fs.readdirSync(path.join(dir,'backups'));assert.equal(files.filter(f=>f.startsWith('online-')).length,1,'one online snapshot an hour');
+  const Tg=require('./telegram.cjs'),told=Tg.events({...seed,tasks:[]},(await data(owner)).data).filter(e=>e.kind==='request');
+  assert(told.length===1&&!/674440000/.test(told[0].text));
+  pass('Online booking roles: tasks and phones follow rights, only the owner switches it, journal and snapshots are protected');
+
+  onlineLimits='';await stop();start();await ready();
+  for(let i=0;i<5;i++)await send(200,{name:'Ян',phone:'06788800'+i+'0'});
+  await send(429,{name:'Ян',phone:'0678880099'});await check('/api/login',401,post({name:'owner',password:'wrong-password-000'}));
+  onlineLimits='1000,100,200';await stop();start();await ready();
+  await replace(before);
+  pass('Online booking limits per address leave staff sign-in working');
+ }
  start();await ready();
  await check('/api/data',401);assert.equal((await request('/server-data/state.json')).status,404);pass('No unauthenticated data or direct snapshot access');
  {const html=await (await request('/')).text(),scripts=[...html.matchAll(/data-src="([^"]+)"/g)].map(m=>m[1]);assert(scripts.length&&html.includes('src="server-ui.js"')&&!html.includes('script defer src="app/'));
@@ -316,7 +397,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
    const prev=C.sample(),next=JSON.parse(JSON.stringify(prev)),m=next.staff[0];m.tgChat='555000111';
    const day=C.add(C.dateKey(),30),st=C.free(next,m.id,day,60)[0],svc=next.services.find(x=>x.staffIds.includes(m.id));
    next.bookings.push({id:'tg1',clientId:next.clients[0].id,staffId:m.id,serviceId:svc.id,date:day,start:st,status:'booked',duration:60,price:svc.price,serviceName:svc.name});
-   const cfg={enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}};
+   const cfg={enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true,request:true}};
    await T.notify(cfg,prev,next);
    assert.equal(sent.length,2);assert.equal(sent[0].u,'https://api.telegram.org/bot'+token+'/sendMessage');
    assert.deepEqual(sent.map(x=>x.body.chat_id).sort(),['-1001234567890','555000111'].sort());
@@ -332,8 +413,8 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   pass('Telegram: requests and texts are right, no client phones, errors never throw');
   await check('/api/telegram',403,{cookie:desk});await check('/api/telegram',403,{...post({},desk),method:'PUT'});await check('/api/telegram',401);
   await check('/api/telegram',422,{method:'PUT',cookie:owner,data:{enabled:true,token:'bad',chat:'1',events:{}}});
-  const [saved]=await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}}});
-  assert.deepEqual(saved,{enabled:true,hasToken:true,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true}});
+  const [saved]=await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,token,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true,request:true}}});
+  assert.deepEqual(saved,{enabled:true,hasToken:true,chat:'-1001234567890',events:{create:true,move:true,cancel:true,schedule:true,request:true}});
   for(const c of [owner,desk]){for(const route of ['/api/data','/api/session','/api/team','/api/audit']){const r=await request(route,{cookie:c});assert(!(await r.text()).includes(token),route)}}
   assert(!JSON.stringify((await check('/api/telegram',200,{cookie:owner}))[0]).includes(token));
   await check('/api/telegram',200,{method:'PUT',cookie:owner,data:{enabled:true,chat:'-1001234567890',events:{create:true,move:false,cancel:true,schedule:false}}});
@@ -481,6 +562,31 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   pass('The report CSV is served only to roles with the economy right');
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});await check('/api/team/disable',200,post({name:'supplyqa'},owner));
   await own(y=>{for(const k of Object.keys(y))delete y[k];Object.assign(y,start)});}
+ await onlineBooking();
+ // REC-01 і UNDO-01 на сервері: серія з накладанням лише з правом і вимикачем; відмінити можна лише власну свіжу зміну.
+ {const json=x=>JSON.parse(JSON.stringify(x)),start=(await data(owner)).data,{roles}=(await check('/api/team',200,{cookie:owner}))[0];
+  const save=async(cookie,change,code=200)=>{const v=await data(cookie),x=json(v.data);change(x);await check('/api/data',code,put(cookie,v.rev,x))};
+  const set=perms=>check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:[...roles,{id:'rec',name:'Серії',perms:Object.fromEntries(C.permKeys.map(k=>[k,perms.includes(k)]))}]}});
+  await set(['bookView']);await check('/api/team',201,post({name:'recqa',password:assistantPassword,role:'rec'},owner));
+  const u=getCookie((await check('/api/login',200,post({name:'recqa',password:assistantPassword})))[1]);
+  const d=C.add(C.dateKey(),21-C.day(C.dateKey())),seed=C.sample();
+  const visit=(id,date,extra)=>({id,clientId:'n1',staffId:'ma',serviceId:'classic',date,start:600,status:'booked',duration:60,price:950,serviceName:'Класичний масаж',...extra});
+  seed.bookings=[visit('busy',C.add(d,7))];
+  await save(owner,x=>{for(const k of Object.keys(x))delete x[k];Object.assign(x,seed)});
+  const series=(n,id='s1')=>x=>x.bookings.push(...C.seriesDates(d,1,'week',n).map((date,i)=>visit(id+i,date,{series:id})));
+  await save(owner,series(3),422);await set(['bookView','bookEdit']);await save(u,x=>{x.recurring=true},403);await save(owner,x=>{x.recurring=true});
+  await set(['bookView']);await save(u,series(3),403);await set(['bookView','bookEdit']);
+  await save(u,x=>x.bookings.push(visit('over',C.add(d,7))),422);await save(u,series(13),422);await save(u,series(3));
+  assert.equal(C.impacted((await data(owner)).data).length,2);
+  await save(owner,x=>{x.bookings.find(a=>a.id==='s10').note='не чіпає накладені'});
+  pass('A series may overlap: booking right and the owner switch are required, an ordinary overlap is still refused');
+  await set(['bookView','bookCancel']);const was=json((await data(u)).data.bookings.find(a=>a.id==='s11'));
+  const put1=status=>x=>{x.bookings.find(a=>a.id==='s11').status=status};
+  await save(u,put1('cancelled'));await save(u,put1('booked'));assert.deepEqual((await data(u)).data.bookings.find(a=>a.id==='s11'),was);
+  await save(u,put1('cancelled'));await save(owner,x=>{x.bookings.find(a=>a.id==='s11').note='чужа зміна'});await save(u,put1('booked'),403);
+  pass('Undo works with the right of the action itself and is refused after someone else’s change');
+  await check('/api/team/role',200,post({name:'recqa',role:'cleaner'},owner));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});await check('/api/team/disable',200,post({name:'recqa'},owner));
+  await save(owner,y=>{for(const k of Object.keys(y))delete y[k];Object.assign(y,start)});}
  const bt=spawn(process.execPath,['--expose-internals',path.join(__dirname,'qa-browser.cjs')],{env:{...process.env,SALON_TEST_ORIGIN:url},stdio:'inherit',windowsHide:true});
  const bc=await new Promise(r=>bt.once('exit',r));assert.equal(bc,0,'Browser tests');
  console.log('PASS '+out.length);

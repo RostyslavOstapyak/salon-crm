@@ -82,9 +82,11 @@ function certMake(next,fields){
  list.push({id:C.id(),code,issued:today(),...fields});
 }
 // Дія з карткою: зміна, збереження, закрити діалог.
-async function certChange(id,change,message){
+async function certChange(id,change,message,undo){
  const next=clone(S);change(find(next.certificates,id),next);
- if(window.SalonServer)await saveServer(next);else save(next);dlg.close();render();notify(message);
+ const toast=undo?await saveUndoable(next,[['certificates',id]],message):null;
+ if(!undo){if(window.SalonServer)await saveServer(next);else save(next)}
+ dlg.close();render();if(toast)toast();else notify(message);
 }
 forms['cert']=(fd,next)=>{
  const kind=fd.get('kind'),name=String(fd.get('name')).trim(),note=String(fd.get('note')).trim(),expires=fd.get('expires');
@@ -118,7 +120,7 @@ Object.assign(actions,{
  'cancel-cert-do':v=>{const [id,refund]=v.split('|');return certChange(id,c=>{if(C.certUsed(c))throw Error('Використаний сертифікат не скасовується.');c.cancelled={date:today(),refund:refund==='1'}},'Сертифікат скасовано.')},
  'delete-cert':async v=>{
   const c=find(S.certificates,v);if(C.certUsed(c)||!confirm(c.paid?'Видалити сертифікат остаточно? Його оплата '+fmt(c.paid.sum)+' зникне з виторгу.':'Видалити сертифікат остаточно?'))return;
-  await certChange(v,(x,next)=>{next.certificates=next.certificates.filter(y=>y!==x)},'Сертифікат видалено.');
+  await certChange(v,(x,next)=>{next.certificates=next.certificates.filter(y=>y!==x)},'Сертифікат видалено.',true);
  },
  'cert-image':v=>certImage(find(S.certificates,v)),
  'cert-png':v=>{

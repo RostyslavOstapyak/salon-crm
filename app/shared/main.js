@@ -37,7 +37,7 @@ document.addEventListener('submit',async e=>{
  const type=f.dataset.form,id=f.dataset.id,fd=new FormData(f),next=clone(S);
  try{
  if(Object.hasOwn(forms,type))forms[type](fd,next,id);
- if(window.SalonServer)await saveServer(next);else save(next);if(dlg.open)dlg.close();render();notify(scheduleNote(type));
+ if(window.SalonServer)await saveServer(next);else save(next);if(type==='book'&&!id)localStorage.removeItem(DRAFT);if(dlg.open)dlg.close();render();notify(scheduleNote(type));
  }catch(error){err(f,error.message||'Не вдалося зберегти зміни.')}finally{delete f.dataset.saving;if(submitter)submitter.disabled=false}
 });
 document.addEventListener('click',async e=>{

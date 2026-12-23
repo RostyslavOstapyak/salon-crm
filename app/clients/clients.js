@@ -52,7 +52,7 @@ Object.assign(actions,{
  'edit-client':v=>clientDialog(find(S.clients,v)),
  'client-card':v=>clientCard(v),
  'archive-client':async v=>{const n=clone(S),c=find(n.clients,v);if(!isOwner()||!c)return;if(c.archived)delete c.archived;else{if(!confirm('Архівувати клієнта '+c.name+'? Він зникне зі списків і вибору в записі, історія лишиться.'))return;c.archived=true}if(window.SalonServer)await saveServer(n);else save(n);dlg.close();render()},
- 'delete-client':async v=>{const n=clone(S),c=find(n.clients,v);if(!isOwner()||!c||n.bookings.some(a=>a.clientId===v)||!confirm('Видалити клієнта '+c.name+' остаточно? Скасувати не можна.'))return;n.clients=n.clients.filter(x=>x.id!==v);if(n.tasks)n.tasks=n.tasks.filter(x=>x.clientId!==v);n.mailings?.forEach(m=>m.clientIds=m.clientIds.filter(i=>i!==v));if(window.SalonServer)await saveServer(n);else save(n);dlg.close();render()},
+ 'delete-client':async v=>{const n=clone(S),c=find(n.clients,v);if(!isOwner()||!c||n.bookings.some(a=>a.clientId===v)||!confirm('Видалити клієнта '+c.name+' остаточно?'))return;const tasks=(n.tasks||[]).filter(x=>x.clientId===v),lists=(n.mailings||[]).filter(m=>m.clientIds.includes(v)).map(m=>m.id);n.clients=n.clients.filter(x=>x.id!==v);if(n.tasks)n.tasks=n.tasks.filter(x=>x.clientId!==v);n.mailings?.forEach(m=>m.clientIds=m.clientIds.filter(i=>i!==v));const toast=await saveUndoable(n,[['clients',v]],'Клієнта видалено.',next=>{if(tasks.length)(next.tasks??=[]).push(...tasks);for(const m of next.mailings||[])if(lists.includes(m.id))m.clientIds.push(v)});dlg.close();render();toast()},
  'mail-tab':()=>{mailTab=!mailTab;render()},
  'mail-mode':()=>{selMode=!selMode;selIds.clear();render()},
  'pick-all':()=>{shown().filter(C.mailable).forEach(c=>selIds.add(c.id));$('#client-list').innerHTML=clientList();$('#mail-bar').outerHTML=mailBar()},
@@ -64,7 +64,7 @@ Object.assign(actions,{
   $('#mail-try').textContent=!text.trim()?'Спершу напишіть текст повідомлення.':'Пробна відправка, нічого не надіслано. Отримали б: '+ok.length+', без згоди пропущено: '+(r.length-ok.length)+(ok.length?', SMS-частин усього: '+ok.reduce((n,c)=>n+C.smsInfo(text,[c.name]).parts,0):'')+'.'},
  'mail-name':()=>{const t=db.querySelector('textarea[name=text]'),s=t.selectionStart??t.value.length;t.value=(t.value.slice(0,s)+'{ім’я}'+t.value.slice(t.selectionEnd??s)).slice(0,C.mailMax);t.focus();mailCount(t.form)},
  'delete-mailing':async v=>{if(!can('mailing')||!confirm('Видалити розсилку? Скасувати не можна.'))return;const n=clone(S);n.mailings=n.mailings.filter(m=>m.id!==v);await saveNow(n);dlg.close();render()},
- 'client-book':v=>{bookingDialog();const f=db.querySelector('form');if(f?.elements.clientId)chooseClient(f,v)}
+ 'client-book':v=>{bookingDialog(null,'',null,{fresh:true});const f=db.querySelector('form');if(f?.elements.clientId)chooseClient(f,v)}
 });
 document.addEventListener('input',e=>{if(['search','tagPick','tagMode','archView','clientSort','absent'].includes(e.target.name)){const n=e.target.name,v=e.target.value;if(n==='search')search=v;else if(n==='archView')archView=Boolean(v);else if(n==='clientSort')clientSort=v;else if(n==='absent')absent=Math.max(0,Math.min(3650,parseInt(v,10)||0));else if(n==='tagMode')tagMode=v;else e.target.checked?tagPick.add(v):tagPick.delete(v);$('#client-list').innerHTML=clientList()}});
 document.addEventListener('change',e=>{if(e.target.name==='pick'){e.target.checked?selIds.add(e.target.value):selIds.delete(e.target.value);$('#mail-bar').outerHTML=mailBar()}});

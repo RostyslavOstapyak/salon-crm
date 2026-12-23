@@ -97,8 +97,22 @@ const nearestFree=(s,serviceId,ids,date,after=0,count=3)=>{
  }
  return out;
 };
-const impacted=(s,now=dateKey())=>s.bookings.filter(a=>active(a)&&a.date>=now&&slotProblem(s,a,false));
-const reason=(s,a)=>{if(!venue(s,a.date))return 'Салон у цей день зачинено.';if(!staffShift(s,a.staffId,a.date))return 'Співробітник у цей день не працює.';return slotProblem(s,a,false)};
+// Онлайн-запис: відсутні налаштування означають «вимкнено / типово».
+const onlineOf=s=>({on:false,days:30,lead:2,prices:true,phone:'',address:'',...s.online});
+const onlineMaster=(m,now)=>bookable(m)&&!m.hidden&&!(m.left&&m.left<dateKey(now));
+const onlineMasters=(s,v,now=new Date())=>s.staff.filter(m=>onlineMaster(m,now)&&v.staffIds.includes(m.id));
+const onlineServices=(s,now=new Date())=>s.services.filter(v=>!v.noOnline&&onlineMasters(s,v,now).length);
+// Перша й остання доступні дати та хвилини першої: рахується за годинником сервера.
+const onlineBounds=(s,now=new Date())=>{const o=onlineOf(s),from=new Date(now.getTime()+o.lead*3600000);return {first:dateKey(from),after:from.getHours()*60+from.getMinutes()+(from.getSeconds()?1:0),last:add(dateKey(now),o.days)}};
+const onlineSlots=(s,staffId,date,length,now=new Date())=>{const b=onlineBounds(s,now);return date<b.first||date>b.last?[]:free(s,staffId,date,length).filter(n=>date>b.first||n>=b.after)};
+const onlineNearest=(s,serviceId,staffId,date,now=new Date())=>{const b=onlineBounds(s,now),start=date>b.first?date:b.first;return nearestFree(s,serviceId,[staffId],start,start===b.first?b.after:0).filter(x=>x.date<=b.last)};
+const dayParts={morning:'зранку',day:'вдень',evening:'увечері'};
+// Неузгоджені: не вміщаються в графік або накладаються на інший запис майстра.
+const impacted=(s,now=dateKey())=>s.bookings.filter(a=>active(a)&&a.date>=now&&slotProblem(s,a));
+// Повторювані записи: дати серії рахуються від першої, тож місячна не «сповзає».
+const seriesMax=12;
+const seriesDates=(date,every,unit,count)=>Array.from({length:count},(_,i)=>unit==='month'?addMonths(date,every*i):add(date,every*i*(unit==='week'?7:1)));
+const reason=(s,a)=>{if(!venue(s,a.date))return 'Салон у цей день зачинено.';if(!staffShift(s,a.staffId,a.date))return 'Співробітник у цей день не працює.';return slotProblem(s,a)};
 const nearest=(list,at)=>list.slice().sort((x,y)=>Math.abs(x-at)-Math.abs(y-at))[0];
 const suggest=(s,a,now=dateKey())=>{
  const v=s.services.find(x=>x.id===a.serviceId),others=[],days=[];
@@ -308,9 +322,13 @@ const valid=s=>{
  if(s.mailings!==undefined&&!(Array.isArray(s.mailings)&&s.mailings.length<=1000&&new Set(s.mailings.map(x=>x?.id)).size===s.mailings.length&&s.mailings.every(x=>isObj(x)&&str(x.id,100)&&str(x.name,100)&&dateOK(x.date)&&typeof x.text==='string'&&x.text.length<=mailMax&&Array.isArray(x.clientIds)&&x.clientIds.length<=20000&&new Set(x.clientIds).size===x.clientIds.length&&x.clientIds.every(i=>has(s.clients,i)))))return false;
  if(![...s.clients,...s.staff].every(x=>x.birthday===undefined||birthdayOK(x.birthday)))return false;
  // Справи: дзвінок клієнту, довільна справа або позначка про закрите привітання.
- if(s.tasks!==undefined&&!(Array.isArray(s.tasks)&&s.tasks.length<=20000&&new Set(s.tasks.map(x=>x?.id)).size===s.tasks.length&&s.tasks.every(x=>isObj(x)&&str(x.id,150)&&dateOK(x.date)&&(x.done===undefined||dateOK(x.done))&&(x.kind==='call'?has(s.clients,x.clientId)&&['time','ask'].includes(x.reason)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200):x.kind==='todo'?str(x.text,200)&&(x.staffId===undefined||has(s.staff,x.staffId))&&(x.due===undefined||dateOK(x.due)):x.kind==='bday'&&x.done!==undefined))))return false;
+ if(s.tasks!==undefined&&!(Array.isArray(s.tasks)&&s.tasks.length<=20000&&new Set(s.tasks.map(x=>x?.id)).size===s.tasks.length&&s.tasks.every(x=>isObj(x)&&str(x.id,150)&&dateOK(x.date)&&(x.done===undefined||dateOK(x.done))&&(x.kind==='call'?has(s.clients,x.clientId)&&['time','ask'].includes(x.reason)&&(x.note===undefined||typeof x.note==='string'&&x.note.length<=200):x.kind==='todo'?str(x.text,200)&&(x.staffId===undefined||has(s.staff,x.staffId))&&(x.due===undefined||dateOK(x.due)):x.kind==='request'?str(x.name,60)&&str(x.phone,40)&&[x.serviceId,x.staffId].every(v=>v===undefined||str(v,100))&&(x.want===undefined||dateOK(x.want))&&(x.part===undefined||Object.hasOwn(dayParts,x.part))&&(x.comment===undefined||str(x.comment,200))&&(x.at===undefined||str(x.at,30)):x.kind==='bday'&&x.done!==undefined))))return false;
+ const o=s.online;
+ if(o!==undefined&&!(isObj(o)&&typeof o.on==='boolean'&&Number.isInteger(o.days)&&o.days>=1&&o.days<=90&&Number.isInteger(o.lead)&&o.lead>=0&&o.lead<=72&&typeof o.prices==='boolean'&&[[o.phone,40],[o.address,160]].every(([v,n])=>typeof v==='string'&&v.length<=n)))return false;
+ if(!s.services.every(x=>x.noOnline===undefined||x.noOnline===true)||!s.bookings.every(x=>(x.online===undefined||x.online===true)&&(x.onlineName===undefined||str(x.onlineName,60))))return false;
  if(s.noShowLimit!==undefined&&!(Number.isInteger(s.noShowLimit)&&s.noShowLimit>=1&&s.noShowLimit<=100))return false;
  if(s.certMonths!==undefined&&!(Number.isInteger(s.certMonths)&&s.certMonths>=1&&s.certMonths<=120))return false;
+ if(s.recurring!==undefined&&typeof s.recurring!=='boolean'||!s.bookings.every(x=>x?.series===undefined||str(x.series,100)))return false;
  if(!certOK(s.certificates,isObj,str)||!certDesignOK(s.certDesign)||s.salonName!==undefined&&!(typeof s.salonName==='string'&&s.salonName.length<=80))return false;
  if(s.cardFields!==undefined&&!(Array.isArray(s.cardFields)&&new Set(s.cardFields).size===s.cardFields.length&&s.cardFields.every(k=>Object.hasOwn(cardKeys,k))))return false;
  const count=v=>Number.isInteger(v)&&v>=0&&v<=1e6;
@@ -373,7 +391,7 @@ const fill=(text,name)=>text.replace(/\{ім['’]я\}/gi,String(name).trim().sp
 // SMS: кирилиця — 70 символів (67 у частині), латиниця — 160 (153). Рахуємо за найдовшою підстановкою імені.
 const smsInfo=(text,names)=>{const parts=t=>{if(!t)return 0;const u=/[^\x00-\x7f]/.test(t),one=u?70:160,many=u?67:153;return t.length<=one?1:Math.ceil(t.length/many)};return {chars:text.length,parts:Math.max(...(names.length?names:['']).map(n=>parts(fill(text,n))))}};
 const plural=(n,[one,few,many])=>{const m=Math.abs(n)%100,d=m%10;return n+' '+(m>10&&m<20?many:d===1?one:d>1&&d<5?few:many)};
-return {csvParse,impFields,impGuess,impPlan,absences,absenceOf,span,pruneFields,imageMax,birthdayParse,birthdayShow,birthdays,clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,payMethods,discountOf,due,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses,cashOf,certSold,takings,certUsed,certByCode,certMonthsOf,addMonths,certApply,certMatch,certLabels,report,reportCSV,reportMaxDays,supplyVisits,supplyUsed,supplyThresholdOf,supplyLimit};
+return {seriesMax,seriesDates,onlineOf,onlineMasters,onlineServices,onlineBounds,onlineSlots,onlineNearest,dayParts,csvParse,impFields,impGuess,impPlan,absences,absenceOf,span,pruneFields,imageMax,birthdayParse,birthdayShow,birthdays,clientNoteMax,tel,telShow,phoneHas,tidy,nameProblem,noShows,noShowLimitOf,mailMax,mailable,fill,smsInfo,cardKeys,cardFieldsOf,plural,DAYS,statuses,dateKey,parseDate,day,add,id,min,time,phone,dateOK,rangeOK,shiftOK,row,overlaps,active,occupies,staffShift,venue,segments,interval,why,nearestFree,slotProblem,moveProblem,loadFor,free,impacted,empty,sample,valid,roles,bookable,defaultShift,shiftOf,shiftMinutes,reason,suggest,conflicts,econ,money,payMethods,discountOf,due,permKeys,permNeeds,defaultRoles,validRoles,monthOf,monthShift,monthDays,categories,keepRates,keepSchedule,certCode,certNorm,certLeft,certStatus,certStatuses,cashOf,certSold,takings,certUsed,certByCode,certMonthsOf,addMonths,certApply,certMatch,certLabels,report,reportCSV,reportMaxDays,supplyVisits,supplyUsed,supplyThresholdOf,supplyLimit};
 })();
 
 if(typeof module!=='undefined')module.exports=Core;

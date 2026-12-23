@@ -27,6 +27,8 @@ const records=await evaluate('('+ (async function(){
  const submit=()=>Q('dialog form').requestSubmit();
  const nav=async v=>{Q('[data-nav='+v+']').click();await wait()};
  const date=picked, originalLength=S.bookings.length;
+ // Чернетка форми вмикається лише у власній перевірці, щоб не заповнювати інші.
+ let drafting=false;{const put=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k!=='salon-crm-draft'||drafting)put.call(this,k,v)}}
  ok(Q('h1').textContent==='Календар'&&S.demo&&Q('.calendar-grid').children.length===8,'Actual index loads with 3 staff and calendar');
  ok(!Q('link[rel=manifest]')&&!Q('#net')&&!Q('#journal')&&!Q('.unread'),'Local version has no installable app, connection indicator or journal');
  ok(C.valid(S)&&S.bookings.every(a=>!C.slotProblem(S,a)),'Demo data consistent with business rules');
@@ -68,7 +70,50 @@ const records=await evaluate('('+ (async function(){
  set('start','17:30');submit();ok(Q('dialog .error').textContent.includes('зміну'),'Shift end intersection rejected');
  click('close');click('edit-book',visit.id);ok(!Q('#dialog form')&&Q('#dialog').textContent.includes('QA Клієнт')&&Q('#dialog [data-act=cancel-book]'),'Click on a booking opens a read-only view');click('change-book',visit.id);set('start','09:00');submit();ok(!Q('#dialog').open,'Editing does not conflict with same booking');
  {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='cancelled','Cancel button in the booking view works without a server');save(before);render()}
- {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(Q('#toast [data-act=undo-cancel]'),'Cancel shows an undo toast');click('undo-cancel',visit.id+'|'+before.bookings.find(x=>x.id===visit.id).status);await wait();ok(S.bookings.find(x=>x.id===visit.id).status===before.bookings.find(x=>x.id===visit.id).status,'Undo restores the status');save(before);render()}
+ {const before=clone(S);click('edit-book',visit.id);click('cancel-book',visit.id);await wait();ok(Q('#toast.undo [data-act=undo]')&&Q('#toast .undo-bar'),'Cancel shows an undo toast');click('undo');await wait();ok(S.bookings.find(x=>x.id===visit.id).status===before.bookings.find(x=>x.id===visit.id).status,'Undo restores the status');save(before);render()}
+ // UNDO-01: перенесення, статус, видалення клієнта, послуги й сертифіката; чужа зміна не перетирається.
+ {const keep=clone(S),t=today(),d=C.add(t,14-C.day(t)),toast=()=>Q('#toast').textContent,undo=async()=>{click('undo');await wait()};
+ const n=clone(S);n.bookings.push({id:'un',date:d,clientId:'n1',staffId:'ma',serviceId:'classic',start:600,status:'booked',duration:60,serviceName:'x',price:1});
+ n.clients.push({id:'gone',name:'Без Записів',phone:''});(n.mailings??=[]).push({id:'ml',name:'m',date:t,text:'',clientIds:['gone']});(n.tasks??=[]).push({id:'tk',date:t,kind:'call',clientId:'gone',reason:'ask'});
+ n.services.push({id:'spare',name:'Зайва',duration:30,price:1,staffIds:['ma']});n.certificates=[{id:'ct',code:'ABC-234',kind:'money',amount:100,uses:[],issued:t,expires:C.add(t,30)}];save(n);render();
+ const at=()=>S.bookings.find(x=>x.id==='un'),move=async()=>{click('edit-book','un');click('move-start','un');picked=d;render();click('slot','ma|840');click('move-save');await wait()};
+ picked=d;render();await move();ok(at().start===840&&toast().includes('Запис перенесено'),'Move offers undo');await undo();ok(at().start===600,'Undo returns the booking to its place');
+ await move();{const x=clone(S);find(x.bookings,'un').note='чуже';save(x)}await undo();ok(at().start===840&&toast().includes('Уже змінено кимось іншим'),'Undo refuses when someone else changed the record');
+ click('edit-book','un');click('set-status','un|noshow');await wait();ok(at().status==='noshow','Quick status applied');await undo();ok(at().status==='booked','Undo returns the previous status');
+ await nav('clients');window.confirm=()=>true;click('client-card','gone');click('delete-client','gone');await wait();ok(!find(S.clients,'gone')&&!S.tasks.some(x=>x.id==='tk'),'Client is deleted');await undo();
+ ok(find(S.clients,'gone')&&S.tasks.some(x=>x.id==='tk')&&find(S.mailings,'ml').clientIds.includes('gone'),'Undo restores the client with its task and mailing');
+ await nav('services');click('edit-service','spare');click('delete-service','spare');await wait();ok(!find(S.services,'spare'),'Service without bookings is deleted');await undo();ok(find(S.services,'spare'),'Undo restores the service');
+ click('edit-service','classic');ok(!Q('dialog [data-act=delete-service]'),'Service with bookings cannot be deleted');click('close');
+ await nav('certificates');click('open-cert','ct');click('delete-cert','ct');await wait();ok(!S.certificates.length,'Certificate is deleted');await undo();ok(S.certificates[0]?.code==='ABC-234','Undo restores the certificate');
+ save(keep);picked=date;await nav('calendar');render()}
+ // UX-40: чернетка нового запису.
+ {const keep=clone(S),key='salon-crm-draft',draft=()=>JSON.parse(localStorage.getItem(key)),later=()=>new Promise(r=>setTimeout(r,20));drafting=true;
+ click('new-book');ok(!Q('.draft-note'),'No draft at first');set('clientId','n3');set('note','хоче тиху кімнату');set('start','16:00');await later();ok(draft()?.values.note==='хоче тиху кімнату','Typed values are kept while the form is open');
+ click('close');click('new-book');ok(Q('.draft-note')&&Q('dialog [name=note]').value==='хоче тиху кімнату'&&Q('dialog [name=clientId]').value==='n3'&&Q('dialog [name=start]').value==='16:00','Draft is restored with a notice');
+ click('draft-clear');ok(!Q('.draft-note')&&Q('dialog [name=note]').value===''&&!draft(),'Clear removes the draft');
+ set('note','а');await later();click('close');bookingDialog(null,'ma',600,{});ok(Q('.draft-note')&&Q('dialog [name=note]').value==='а'&&Q('dialog [name=start]').value==='10:00','A chosen calendar cell wins over the draft time');click('close');
+ localStorage.setItem(key,JSON.stringify({...draft(),at:Date.now()-31*60000}));click('new-book');ok(!Q('.draft-note')&&!draft(),'Draft expires after 30 minutes');
+ set('clientId','n1');set('note','б');await later();picked=C.add(today(),14-C.day(today()));set('date',picked);set('start','10:00');submit();await wait();ok(!Q('#dialog').open&&!draft(),'Saving the booking removes the draft');
+ drafting=false;save(keep);picked=date;render()}
+ // REC-01: повторювані записи.
+ {const keep=clone(S),t=today(),d=C.add(t,14-C.day(t)),week=n=>C.add(d,7*n);
+ click('new-book');ok(!Q('dialog [name=repeat]'),'Repeating is off by default');click('close');
+ await nav('settings');{const f=Q('[data-form=recurring]');f.elements.on.click();f.requestSubmit();await wait()}ok(S.recurring===true,'Owner turns repeating on');await nav('calendar');
+ const n=clone(S);n.bookings.push({id:'busy',date:week(1),clientId:'n2',staffId:'ma',serviceId:'classic',start:600,status:'booked',duration:60,serviceName:'x',price:1});save(n);
+ ok(C.seriesDates('2027-01-31',1,'month',3).join()==='2027-01-31,2027-02-28,2027-03-31','Monthly dates keep the day of month');
+ picked=d;render();click('new-book');set('clientId','n1');set('staffId','ma');set('serviceId','classic');set('date',d);set('start','10:00');Q('dialog [name=repeat]').click();
+ ok(Q('#repeat-info').textContent.startsWith('Буде створено 5 записів з інтервалом 1 тиждень: '+d.slice(8)+'.'+d.slice(5,7)),'Summary phrase shows the dates');
+ submit();await wait();const series=S.bookings.filter(a=>a.series);
+ ok(series.length===5&&series.every(a=>a.series===series[0].series&&a.status==='booked'&&a.start===600)&&series.some(a=>a.date===week(4))&&Q('#toast').textContent.includes('неузгоджених: 1'),'Series is created even over a busy time');
+ const bad=C.impacted(S).map(a=>a.id);ok(bad.includes('busy')&&bad.includes(series.find(a=>a.date===week(1)).id)&&bad.length===2,'Both overlapping bookings are flagged');
+ picked=week(1);render();const cards=[...document.querySelectorAll('.appt.clash')];ok(cards.length===2&&cards.every(x=>x.style.width==='50%'),'Overlapping cards stand side by side in red');
+ ok(Q('[data-act=show-conflicts] strong').textContent==='2','Counter of unresolved bookings');click('call-list');ok(Q('#dialog .call-list').textContent.includes('Конфлікт запису'),'Conflict is in the task list');click('close');
+ click('new-book');set('clientId','n3');set('staffId','ma');set('date',week(1));set('start','10:00');Q('dialog [name=repeat]').checked=false;submit();await wait();ok(Q('dialog .error').textContent.includes('вже є запис'),'An ordinary overlapping booking is still rejected');click('close');
+ click('show-conflicts');click('clash-move',Q('#dialog [data-act=clash-move]').dataset.id);click('move-save');await wait();ok(!C.impacted(S).length,'A suggestion resolves the conflict');
+ const first=series.find(a=>a.date===d).id;picked=d;render();click('edit-book',first);ok(Q('#dialog').textContent.includes('Повторюваний'),'View shows the repeating mark');click('cancel-book',first);ok(Q('#dialog [data-act=cancel-one]')&&Q('#dialog [data-act=cancel-series]'),'Cancel asks one or all following');
+ click('cancel-series',first);await wait();ok(S.bookings.filter(a=>a.series&&a.status==='cancelled').length===5,'All following are cancelled');click('undo');await wait();ok(S.bookings.filter(a=>a.series&&a.status==='booked').length===5,'Undo returns the whole series');
+ ok(!C.valid({...S,recurring:1})&&!C.valid({...S,bookings:[{...S.bookings[0],series:5}]})&&C.valid(JSON.parse(JSON.stringify(S))),'Series data is validated and survives export');
+ save(keep);picked=date;render()}
  {const n=clone(S);n.clients.push({id:'nn',name:'',phone:'099 777 00 11'});ok(C.valid(n),'Client without a name but with a phone is valid');n.clients[n.clients.length-1].phone='';ok(!C.valid(n),'Client without name and phone is invalid');n.clients[n.clients.length-1].name='Лише ім’я';n.clients.push({id:'n2x',name:'Ще одне',phone:''});ok(C.valid(n),'Clients with a name only are valid and not duplicates')}
 {const before=clone(S);save(Object.assign(clone(S),{bookings:S.bookings.map(x=>x.id===visit.id?{...x,status:'booked'}:x)}));render();click('edit-book',visit.id);ok(Q('#dialog [data-act=set-status][data-id="'+visit.id+'|confirmed"]')&&Q('#dialog [data-act=set-status][data-id="'+visit.id+'|noshow"]'),'Booked view offers quick statuses');click('set-status',visit.id+'|confirmed');await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='confirmed'&&!Q('#dialog').open,'Quick status confirms in one tap');click('edit-book',visit.id);ok(!Q('#dialog [data-id$="|confirmed"]')&&Q('#dialog [data-id$="|done"]'),'Confirmed view hides Confirm');click('set-status',visit.id+'|done');await wait();ok(S.bookings.find(x=>x.id===visit.id).status==='done','Quick status marks done');click('edit-book',visit.id);ok(!Q('#dialog [data-act=set-status]'),'Done view has no quick statuses');save(before);render()}
  click('edit-book',visit.id);click('change-book',visit.id);set('start','15:00');submit();ok(S.bookings.find(x=>x.id===visit.id).start===900,'Reschedule updates existing booking');
@@ -642,6 +687,19 @@ await poll(()=>evaluate("S.supplies.length===0&&C.valid(S)"));
 records.push('SUP-01/02: buy mark makes a task and closing it clears the mark; finished visits count, 75% alert, snooze, restock, zero and huge N, deletion');
 await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='calendar';render()");
 
+// Онлайн-запис у локальній версії: дані перевіряються, межі рахуються, імпортована заявка обробляється.
+await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='calendar';render()");
+if(!await evaluate("(()=>{const s=C.sample(),now=new Date('2030-03-04T10:00:00'),m=s.staff[0].id;s.bookings=[];const slots=(d,o)=>C.onlineSlots({...s,online:o},m,d,30,now);return C.onlineOf(s).on===false&&slots('2030-03-04',{lead:2}).every(n=>n>=720)&&slots('2030-03-04',{lead:2}).length>0&&slots('2030-03-04',{lead:24}).length===0&&slots('2030-03-12',{days:7}).length===0&&slots('2030-03-11',{days:7}).length>0})()"))throw Error('online booking: bounds');
+if(!await evaluate("(()=>{const s=C.sample(),ask={id:'rq-1',kind:'request',date:today(),name:'Ян',phone:'+380671112233'},ok=x=>C.valid({...s,...x});return ok({tasks:[ask]})&&ok({tasks:[{...ask,serviceId:'gone',want:today(),part:'day',comment:'x'}]})&&!ok({tasks:[{...ask,part:'night'}]})&&!ok({tasks:[{...ask,comment:'x'.repeat(201)}]})&&!ok({online:{on:true}})&&!ok({online:{on:true,days:91,lead:0,prices:true,phone:'',address:''}})&&ok({online:{on:true,days:90,lead:0,prices:false,phone:'',address:''}})})()"))throw Error('online booking: validation');
+await evaluate("(()=>{const n=clone(S);n.tasks=[{id:'rq-1',kind:'request',date:today(),name:'Заявник',phone:'+380671112233',comment:'після обіду'}];save(n);render();callList()})()");
+if(!await evaluate("document.querySelector('#dialog').textContent.includes('Заявник')"))throw Error('online booking: imported request is not listed');
+await evaluate("document.querySelector('#dialog [data-act=request-book]').click()");
+if(!await evaluate("document.querySelector('#dialog [name=inlineName]').value==='Заявник'&&document.querySelector('#dialog [name=note]').value==='після обіду'"))throw Error('online booking: form is not filled');
+await evaluate("dlg.close()");
+if(!await evaluate("!S.tasks[0].done"))throw Error('online booking: cancelling the form must keep the request');
+await evaluate("(async()=>{await setTask('rq-1',true)})()");
+if(!await evaluate("S.tasks[0].done===today()&&!S.clients.some(c=>c.name==='Заявник')"))throw Error('online booking: closing creates no client');
+records.push('OB: online booking rules and data checks; an imported request is shown, fills the booking form and can be closed');
 if(exceptions.length)throw Error(exceptions.join('; '));
 console.log(records.map((r,i)=>(i+1)+'. '+r).join('\n'));
 console.log('PASS '+records.length);

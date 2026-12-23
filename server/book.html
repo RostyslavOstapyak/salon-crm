@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Онлайн-запис</title>
+<link rel="stylesheet" href="/book.css">
+<script defer src="/book.js"></script>
+</head>
+<body>
+<header class="top"><h1 id="salon">Онлайн-запис</h1><p id="contacts"></p></header>
+<main>
+<p id="status" role="status">Завантаження…</p>
+<section id="done" class="card" hidden tabindex="-1">
+ <h2 id="done-title"></h2>
+ <p id="done-text"></p>
+ <button type="button" id="again" class="btn">Ще один запис</button>
+</section>
+<form id="form" hidden novalidate>
+ <fieldset class="card">
+  <legend>Послуга</legend>
+  <p class="hint">Виберіть послугу або залиште «Не знаю» — салон допоможе.</p>
+  <div id="services" class="options"></div>
+ </fieldset>
+ <fieldset class="card">
+  <legend>Майстер</legend>
+  <div id="staff" class="chips"></div>
+ </fieldset>
+ <fieldset class="card">
+  <legend>Коли</legend>
+  <div id="days" class="days" role="group" aria-label="Найближчі дні"></div>
+  <label for="date">Інша дата <span class="hint">(необов’язково)</span></label>
+  <input type="date" id="date" name="date">
+  <p id="when-hint" class="hint" role="status"></p>
+  <div id="times" class="chips" role="group" aria-label="Час"></div>
+  <p class="err" id="err-time" role="alert"></p>
+  <p class="err" id="err-date" role="alert"></p>
+ </fieldset>
+ <fieldset class="card">
+  <legend>Ваші контакти</legend>
+  <label for="name">Ім’я</label>
+  <input id="name" name="name" autocomplete="name" maxlength="60" required aria-describedby="err-name">
+  <p class="err" id="err-name" role="alert"></p>
+  <label for="phone">Телефон</label>
+  <input id="phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="40" required placeholder="067 123 45 67" aria-describedby="err-phone">
+  <p class="err" id="err-phone" role="alert"></p>
+  <label for="comment">Коментар <span class="hint">(необов’язково)</span></label>
+  <textarea id="comment" name="comment" rows="2" maxlength="200"></textarea>
+  <div class="trap" aria-hidden="true"><label for="website">Не заповнюйте це поле</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+ </fieldset>
+ <div class="card">
+  <dl id="summary"></dl>
+  <p class="hint">Салон використає ваші ім’я й телефон лише для цього запису та зв’язку з вами.</p>
+  <p class="err" id="err-form" role="alert"></p>
+  <button class="btn primary" id="send">Залишити заявку</button>
+  <p class="hint" id="why" role="status"></p>
+ </div>
+</form>
+</main>
+</body>
+</html>

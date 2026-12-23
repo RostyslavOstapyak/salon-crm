@@ -2,8 +2,8 @@
 // Сповіщення в Telegram через Bot API. Токен живе лише в state.telegram на сервері.
 const Core=require('../core.js');
 const api=()=>process.env.SALON_TELEGRAM_API||'https://api.telegram.org';
-const kinds={create:'Новий запис',move:'Перенесення запису',cancel:'Скасування запису',schedule:'Зміни графіка'};
-const defaults=()=>({enabled:false,token:'',chat:'',events:{create:true,move:true,cancel:true,schedule:true}});
+const kinds={create:'Новий запис',move:'Перенесення запису',cancel:'Скасування запису',schedule:'Зміни графіка',request:'Заявка з сайту'};
+const defaults=()=>({enabled:false,token:'',chat:'',events:{create:true,move:true,cancel:true,schedule:true,request:true}});
 const tokenOK=x=>typeof x==='string'&&/^\d{5,15}:[\w-]{20,60}$/.test(x);
 const chatOK=x=>typeof x==='string'&&/^(-?\d{5,20}|@[A-Za-z]\w{4,31})$/.test(x);
 const fmtDate=d=>d.split('-').reverse().join('.');
@@ -21,6 +21,8 @@ function events(prev,next){
   if(Core.active(o)&&a.status==='cancelled')out.push({kind:'cancel',staffIds:[a.staffId],text:'❌ Запис скасовано: '+describe(o,next)});
   else if(Core.active(o)&&Core.active(a)&&['date','start','staffId'].some(k=>o[k]!==a[k]))out.push({kind:'move',staffIds:[...new Set([o.staffId,a.staffId])],text:'🔁 Запис перенесено: було '+fmtDate(o.date)+' '+Core.time(o.start)+', майстер: '+(prev.staff.find(m=>m.id===o.staffId)?.name||'?')+'. Тепер: '+describe(a,next)});
  }
+ const asked=new Set((prev.tasks||[]).map(x=>x.id));
+ for(const x of next.tasks||[])if(x.kind==='request'&&!x.done&&!asked.has(x.id))out.push({kind:'request',staffIds:[],text:'📝 Нова заявка з сайту: '+[x.name,next.services.find(v=>v.id===x.serviceId)?.name,x.want&&fmtDate(x.want),next.staff.find(m=>m.id===x.staffId)?.name].filter(Boolean).join(', ')});
  const was=new Map(prev.staff.map(m=>[m.id,m]));
  for(const m of next.staff){const o=was.get(m.id);if(o&&JSON.stringify([o.week,o.overrides])!==JSON.stringify([m.week,m.overrides]))out.push({kind:'schedule',staffIds:[m.id],text:'🗓 Змінено графік: '+m.name})}
  return out;

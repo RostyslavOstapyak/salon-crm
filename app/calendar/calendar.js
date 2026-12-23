@@ -65,7 +65,7 @@ function calendar(){
  const canBook=!can('bookEdit')||S.services.length;
  return head('Календар','Записи клієнтів і завантаженість команди на день.',ready&&can('bookEdit')?b('+ Новий запис','new-book','',intro?'':'primary'):'')+moveBar()+conflictBanner()+intro+
  '<div class="toolbar"><div class="controls">'+b('‹','prev','','icon-btn')+input('picked','date',picked,'aria-label="Дата календаря"')+b('›','next','','icon-btn')+b('Сьогодні','today')+(['day','agenda'].includes(calView)?'':'<span class="range-label">'+weekLabel()+'</span>')+'</div><div class="controls">'+viewSwitch()+(calView==='team'?'':select('staffFilter',opt('all','Усі майстри',filter)+team.map(x=>opt(x.id,x.name,filter)).join('')))+'</div></div>'+
- (calView==='team'?'':calView==='agenda'?'<div class="cal-info">'+freeChip()+'<span>Записів: <strong>'+count+'</strong></span>'+callChip()+'</div>':'<div class="cal-info">'+freeChip()+'<strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><span>Записів: <strong>'+count+'</strong></span>'+callChip()+nextChip()+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+
+ (calView==='team'?'':calView==='agenda'?'<div class="cal-info">'+freeChip()+'<span>Записів: <strong>'+count+'</strong></span>'+callChip()+clashChip()+'</div>':'<div class="cal-info">'+freeChip()+'<strong>'+esc(calView==='week'?(hoursSummary()||'зачинено'):times(h))+'</strong><span>Записів: <strong>'+count+'</strong></span>'+callChip()+clashChip()+nextChip()+(S.demo?'<span class="mode-label">Демо-дані</span>':'')+
  '<div class="legend"><span><b></b>Вільно</span><span><b class="sw-closed"></b>Поза зміною / зачинено</span><span><b class="sw-break"></b>Перерва</span><span><i class="mark">○</i>Заплановано</span><span><i class="mark">●</i>Підтверджено</span><span><em class="done-tag">Завершено</em></span><span><b class="sw-open"></b>Минулий, не закритий</span></div></div>')+
  (calView==='agenda'?agenda(all):calView==='week'?weekGrid(staff):calView==='team'?panel('<h2>Графік команди</h2>'+teamSchedule()):grid(staff,h,all))+
  (calView==='day'&&all.some(a=>!C.occupies(a))?'<div class="cal-desktop" style="margin-top:12px">'+panel('<h2>Скасовані та неявки</h2>'+all.filter(a=>!C.occupies(a)).map(bookingEntry).join(''))+'</div>':'')+
@@ -94,13 +94,13 @@ function viewSwitch(){return '<div class="seg" role="group" aria-label="Вигл
 Object.assign(actions,{
  'prev':()=>{picked=C.add(picked,-step());render()},
  'next':()=>{picked=C.add(picked,step());render()},
- 'confirm-book':async v=>{const n=clone(S);find(n.bookings,v).status='confirmed';if(window.SalonServer)await saveServer(n);else save(n);render();callList()},
+ 'confirm-book':async v=>{const n=clone(S);find(n.bookings,v).status='confirmed';const toast=await saveUndoable(n,[['bookings',v]],'Підтверджено.');render();callList();toast()},
  'agenda-day':v=>{picked=v;render()},
  'confirm-day':async()=>{
   const n=clone(S),ids=S.bookings.filter(a=>a.date===picked&&a.status==='booked'&&mineBook(a)&&(filter==='all'||a.staffId===filter)).map(a=>a.id);
   if(!ids.length||!confirm('Підтвердити записів: '+ids.length+' ('+dateLabel(picked)+')?'))return;
   ids.forEach(i=>find(n.bookings,i).status='confirmed');
-  try{if(window.SalonServer)await saveServer(n);else save(n);render();notify('Підтверджено: '+ids.length+'.')}catch(e){notify(e.message)}
+  try{const toast=await saveUndoable(n,ids.map(i=>['bookings',i]),'Підтверджено: '+ids.length+'.');render();toast()}catch(e){notify(e.message)}
  },
  'view':v=>{calView=v;render()},
  'open-day':v=>{picked=v;calView='day';render()},

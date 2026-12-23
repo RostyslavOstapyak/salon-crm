@@ -71,14 +71,18 @@ document.addEventListener('drop',e=>{
  if(!dlg.open)moving=null;
  markTargets();
 });
-// Cancelling asks nothing; the toast keeps an undo for 8 seconds.
-function undoToast(msg,id,was){notify(msg);const t=$('#toast');t.innerHTML=esc(msg)+' '+b('Скасувати','undo-cancel',id+'|'+was,'tiny');clearTimeout(tm);tm=setTimeout(()=>t.textContent='',8000)}
+// Cancelling a single booking asks nothing; the toast keeps an undo for 8 seconds.
+async function cancelBooks(ids){
+ const n=clone(S);for(const id of ids)find(n.bookings,id).status='cancelled';
+ const toast=await saveUndoable(n,ids.map(id=>['bookings',id]),ids.length>1?'Скасовано записів: '+ids.length+'.':'Запис скасовано.');
+ dlg.close();render();toast();
+}
 const QUICK=[['confirmed','Підтвердити'],['done','Завершено'],['noshow','Не прийшов']];
 function bookingView(a){
  const c=find(S.clients,a.clientId),row=(k,v)=>'<p><span class="muted">'+k+':</span> '+v+'</p>',mine=ownCard(a.staffId);
  const quick=can('bookEdit')&&mine?QUICK.filter(([k])=>k==='confirmed'?a.status==='booked':C.active(a)).map(([k,l])=>b(l,'set-status',a.id+'|'+k,k==='confirmed'?'primary':'')).join(''):'';
  const tools=quick+(movable(a)?b('Перенести','move-start',a.id):'')+(can('bookCancel')&&mine&&C.active(a)?b('Скасувати запис','cancel-book',a.id,'danger'):'')+(can('bookEdit')&&mine?b('Редагувати','change-book',a.id,'primary'):'');
- openDialog('Запис',row('Клієнт',esc(c?.name||(can('clientView')&&C.telShow(c?.phone))||'—')+' '+noShowBadge(a.clientId))+row('Телефон',can('clientView')&&c?.phone?'<a href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">'+esc(C.telShow(c.phone))+'</a>':'—')+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(can('serviceView')||can('economy')?row('Сума',fmt(C.due(a))+(a.discount?' <span class="muted">(за прайсом '+fmt(a.price)+')</span>':'')+(a.pay?' · '+C.payMethods[a.pay]+(a.certSum!==undefined?' '+fmt(a.certSum):''):'')):'')+(tools?'<div class="form-actions">'+tools+'</div>':''));
+ openDialog('Запис',(a.online?'<p><span class="badge">Онлайн-запис</span>'+(a.onlineName?' <span class="muted">у формі: '+esc(a.onlineName)+'</span>':'')+'</p>':'')+row('Клієнт',esc(c?.name||(can('clientView')&&C.telShow(c?.phone))||'—')+' '+noShowBadge(a.clientId))+row('Телефон',can('clientView')&&c?.phone?'<a href="tel:'+esc(c.phone.replace(/[^\d+]/g,''))+'">'+esc(C.telShow(c.phone))+'</a>':'—')+row('Послуга',esc(a.serviceName)+' · '+a.duration+' хв')+row('Майстер',esc(nameOf(S.staff,a.staffId)))+row('Час',esc(dateLabel(a.date))+' · '+C.time(a.start)+'–'+C.time(a.start+a.duration))+row('Статус',status(a))+(a.series?row('Повторюваний','так, запис із серії'):'')+(can('serviceView')||can('economy')?row('Сума',fmt(C.due(a))+(a.discount?' <span class="muted">(за прайсом '+fmt(a.price)+')</span>':'')+(a.pay?' · '+C.payMethods[a.pay]+(a.certSum!==undefined?' '+fmt(a.certSum):''):'')):'')+(tools?'<div class="form-actions">'+tools+'</div>':''));
 }
 const byPriority=(a,b)=>(a.priority||100)-(b.priority||100);
 // Most booked service first; ties keep the list order.
@@ -116,14 +120,62 @@ function freeDialog(){
  openDialog('Найближче вільне вікно','<div class="form-grid">'+field('Послуга',select('freeService',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',top)).join('')))+field('Майстер',select('freeStaff',opt('','Будь-який','')+masters().filter(m=>!m.left&&!m.hidden&&ownCard(m.id)).map(m=>opt(m.id,m.name,'')).join('')))+'</div><div id="free-found" class="slots"></div>');
  freeList();
 }
+// Чернетка нового запису: переживає перезавантаження вкладки, лише на цьому пристрої й для того ж користувача.
+const DRAFT='salon-crm-draft',draftAge=30*60000;
+const draftNames=['clientId','clientSearch','inlineName','inlinePhone','serviceId','staffId','date','start','status','hasDiscount','discountValue','discountType','pay','certCode','certSum','note','repeat','repeatEvery','repeatUnit','repeatCount'];
+// Що вибрано клітинкою календаря, чернетка не перебиває.
+const draftSlot=['serviceId','staffId','date','start'];
+const draftUser=()=>window.SalonServer?.user.name||'';
+let reopen=[];
+function saveDraft(){
+ const f=dlg.open&&db.querySelector('form[data-form=book][data-id=""]');if(!f)return;
+ const values={};for(const n of draftNames){const el=f.elements[n];if(el)values[n]=el.type==='checkbox'?el.checked:el.value}
+ if(!['clientId','clientSearch','inlineName','inlinePhone','note'].some(n=>values[n]))return;
+ try{localStorage.setItem(DRAFT,JSON.stringify({at:Date.now(),user:draftUser(),values,flags:{...f.dataset}}))}catch{}
+}
+function readDraft(){
+ try{const d=JSON.parse(localStorage.getItem(DRAFT));if(d&&d.user===draftUser()&&Date.now()-d.at<draftAge)return d}catch{}
+ localStorage.removeItem(DRAFT);return null;
+}
+function restoreDraft(f,slot){
+ const d=readDraft();if(!d)return;
+ const v={...d.values},el=n=>f.elements[n],put=n=>{if(!el(n)||v[n]===undefined||slot&&draftSlot.includes(n))return;if(el(n).type==='checkbox')el(n).checked=v[n];else el(n).value=v[n]};
+ if(v.clientId!=='__new'&&!find(S.clients,v.clientId))v.clientId='';
+ if(!find(S.services,v.serviceId))delete v.serviceId;
+ if(!slot)for(const k of ['any','touched','timed','own'])if(d.flags?.[k]!==undefined)f.dataset[k]=d.flags[k];
+ put('serviceId');bookingFields(f);
+ for(const n of draftNames)put(n);
+ bookingFields(f);
+ f.insertAdjacentHTML('afterbegin','<div class="notice draft-note" role="status"><span>Відновлено незавершений запис</span>'+b('Очистити','draft-clear','','tiny')+'</div>');
+}
+for(const type of ['input','change','click'])document.addEventListener(type,e=>{if(e.target.closest?.('form[data-form=book]'))setTimeout(saveDraft)});
+addEventListener('pagehide',saveDraft);
+// Поля серії з'являються лише в новому записі, коли власник увімкнув повторювані записи.
+const repeatUnits={day:['день','дні','днів'],week:['тиждень','тижні','тижнів'],month:['місяць','місяці','місяців']};
+const repeatFields=()=>'<label class="check full"><input type="checkbox" name="repeat"> Повторювати кожні</label><div id="repeat-box" class="form-grid full" hidden>'+field('Інтервал',input('repeatEvery','number',1,'min="1" max="30" step="1" inputmode="numeric"'))+field('Одиниця',select('repeatUnit',Object.entries(repeatUnits).map(([k,v])=>opt(k,v[0],'week')).join('')))+field('Скільки записів',input('repeatCount','number',5,'min="2" max="'+C.seriesMax+'" step="1" inputmode="numeric"'),true)+'<p id="repeat-info" class="full sub" role="status"></p></div>';
+// Дати серії з полів форми або null, якщо значення некоректні.
+function seriesOf(date,every,unit,count){
+ every=Number(every);count=Number(count);
+ return C.dateOK(date)&&Number.isInteger(every)&&every>=1&&every<=30&&Object.hasOwn(repeatUnits,unit)&&Number.isInteger(count)&&count>=2&&count<=C.seriesMax?C.seriesDates(date,every,unit,count):null;
+}
+function repeatInfo(f){
+ const box=f.querySelector('#repeat-box');if(!box)return;
+ const on=f.elements.repeat.checked;box.hidden=!on;box.style.display=on?'grid':'none';
+ // Сховані поля не повинні блокувати збереження звичайного запису.
+ for(const n of ['repeatEvery','repeatCount'])f.elements[n].disabled=!on;
+ if(!on)return;
+ const every=f.elements.repeatEvery.value,unit=f.elements.repeatUnit.value,list=seriesOf(f.elements.date.value,every,unit,f.elements.repeatCount.value);
+ box.querySelector('#repeat-info').textContent=list?'Буде створено '+C.plural(list.length,['запис','записи','записів'])+' з інтервалом '+C.plural(Number(every),repeatUnits[unit])+': '+list.slice(0,3).map(shortDate).join(', ')+(list.length>3?'…':''):'Інтервал від 1 до 30, записів від 2 до '+C.seriesMax+'.';
+}
 function bookingDialog(old=null,staffId='',start=null,preset={}){
  if(!can('bookEdit')||old&&!ownCard(old.staffId))return;
+ reopen=[old,staffId,start,preset];
  if(!masters().length||!S.services.length)return openDialog('Потрібні майстер і послуга',!isOwner()?'<p class="sub">Власник ще не додав майстрів або послуги.</p>':'<p class="sub">Додайте майстра й послугу у відповідних розділах.</p><div class="actions"><a class="btn" href="#staff" data-act="close">Майстри</a><a class="btn" href="#services" data-act="close">Послуги</a></div>');
  const choice=old?.serviceId||preset.serviceId||popular(S.services.filter(x=>x.staffIds.includes(staffId)))?.id||popular(S.services).id;
  const m=old?.staffId||staffId||[...masters()].filter(x=>!x.left&&!x.hidden&&ownCard(x.id)&&find(S.services,choice).staffIds.includes(x.id)).sort(byPriority)[0]?.id||'';
  const d=old?.date||preset.date||picked;
  const initial=old?.start??start??C.free(S,m,d,find(S.services,choice).duration)[0]??(C.venue(S,d)?.from??540);
- const client=old?.clientId||'';
+ const client=old?.clientId||preset.clientId||'';
  const x=old?status(old)+' <span class="muted">'+esc(old.serviceName)+' · '+old.duration+' хв · '+fmt(old.price)+'</span>':'';
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
  '<div class="field full">Клієнт'+input('clientId','hidden',client)+input('clientSearch','search','','placeholder="'+(can('clientView')?'Ім’я або телефон':'Ім’я клієнта')+'" aria-label="Пошук клієнта" autocomplete="off"')+'<div id="client-found"></div></div>'+
@@ -134,12 +186,19 @@ function bookingDialog(old=null,staffId='',start=null,preset={}){
  '<label class="check full"><input type="checkbox" name="hasDiscount"'+(old?.discount?' checked':'')+'> Знижка</label><div id="discount-box" class="form-grid full">'+field('Знижка',input('discountValue','number',old?.discount?.value??'','min="0.01" step="0.01"'))+field('Одиниця',select('discountType',opt('sum','грн',old?.discount?.type)+opt('pct','%',old?.discount?.type)))+'</div><p id="to-pay" class="full" role="status"></p>'+
  field('Оплата',select('pay',opt('','Не вказано',old?.pay||'')+Object.entries(C.payMethods).filter(([k])=>k!=='cert'||can('certEdit')||old?.pay==='cert').map(([k,v])=>opt(k,v,old?.pay)).join('')),true)+
  (can('certEdit')?'<div id="cert-box" class="form-grid full" hidden>'+field('Код сертифіката',input('certCode','text',linkedCert(old)?.code||'','maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="ABC-234"'))+field('Списати, грн',input('certSum','number',old?.certSum??'','min="0.01" step="0.01" placeholder="усе можливе"'))+'<p id="cert-info" class="full" role="status"></p></div>':'')+
+ (!old&&S.recurring?repeatFields():'')+
  '<label class="field full">Нотатка<textarea name="note" rows="2" maxlength="200">'+esc(old?.note||'')+'</textarea></label>'+'<div class="full"><div id="slot-hints" class="slots"></div><p id="slot-why" class="slot-why" role="status"></p><div class="slots">'+b('Найближче вільне','form-free','','tiny')+'<span id="form-free" class="slots"></span></div></div>',old?'Зберегти зміни':'Створити запис'));
  if(!client&&!S.clients.length&&can('clientEdit'))db.querySelector('[name=clientId]').value='__new';
  const f=db.querySelector('form');
  if(start!==null)f.dataset.slot='1';
  if(preset.serviceId)f.dataset.touched='1';
+ if(preset.requestId){
+  f.dataset.touched='1';f.insertAdjacentHTML('afterbegin',input('requestId','hidden',preset.requestId));
+  f.elements.inlineName.value=preset.name;f.elements.inlinePhone.value=preset.phone;f.elements.note.value=preset.note;
+ }
  bookingFields(f,old);
+ // Форма з готовими клієнтом, датою чи послугою чернетку не бере.
+ if(!old&&!preset.fresh&&!preset.requestId&&!preset.clientId&&!preset.date&&!preset.serviceId)restoreDraft(f,start!==null||Boolean(staffId));
 }
 // The chosen client, or the matches for what is typed; phones only for those who may see clients.
 function clientPicker(f){
@@ -187,6 +246,7 @@ function clientFields(f){
 }
 function bookingFields(f,old){
  toPay(f,old);
+ repeatInfo(f);
  clientFields(f);
  const srv=find(S.services,f.elements.serviceId.value);
  f.querySelector('#service-pics').innerHTML=S.services.filter(x=>x.image).map(x=>'<button type="button" class="svc-pick" data-act="pick-service" data-id="'+esc(x.id)+'" aria-pressed="'+(x===srv)+'">'+thumb(x)+'<span>'+esc(x.name)+'</span></button>').join('');
@@ -208,6 +268,7 @@ function bookingFields(f,old){
  f.querySelector('#slot-hints').innerHTML=slots.length?'<span class="muted">Вільний час:</span>'+slots.map(([n,x])=>b(C.time(n)+(m.value?'':' · '+x.name.split(' ')[0]),'use-time',C.time(n)+'|'+(m.value?'':x.id),'tiny')).join(''):'<span class="muted">Вільного часу на цю дату немає.</span>';
 }
 forms['book']=(fd,next,id)=>{
+  bookNote='';
   const serviceId=fd.get('serviceId'),srv=find(next.services,serviceId),old=find(next.bookings,id);
   let staffId=fd.get('staffId');const date=fd.get('date'),start=C.min(fd.get('start')),stat=fd.get('status');
   let clientId=fd.get('clientId');if(!clientId)throw Error('Виберіть наявного клієнта або створіть нового.');
@@ -238,7 +299,23 @@ forms['book']=(fd,next,id)=>{
    if(code&&sum)v.certSum=Number(sum);
    const p=C.certApply(next,v,code);if(p)throw Error(p);
   }else if(old?.certSum!==undefined&&v.pay==='cert'&&stat==='done')v.certSum=old.certSum;
+  // Запис із заявки закриває її й лишається позначеним як онлайн.
+  const request=!old&&next.tasks?.find(x=>x.id===fd.get('requestId')&&x.kind==='request');
+  if(request){
+   request.done=today();v.online=true;
+   const stored=find(next.clients,clientId);
+   if(stored.name.trim().toLowerCase()!==request.name.toLowerCase()&&can('clientView'))v.onlineName=request.name;
+  }
   if(old){Object.assign(old,v);for(const k of ['note','pay','discount','certSum'])if(!(k in v))delete old[k]}else next.bookings.push(v);
+  if(!old&&next.recurring&&fd.get('repeat')){
+   const dates=seriesOf(date,fd.get('repeatEvery'),fd.get('repeatUnit'),fd.get('repeatCount'));if(!dates)throw Error('Перевірте інтервал і кількість повторів.');
+   v.series=C.id();
+   // Копія всього запису, крім оплати; зайнятий чи неробочий час серію не зупиняє.
+   const {pay,certSum,...base}=v,rest=dates.slice(1).map(d=>({...base,id:C.id(),date:d,status:'booked'}));
+   next.bookings.push(...rest);
+   const bad=rest.filter(a=>C.slotProblem(next,a)).length;
+   bookNote='Створено записів: '+dates.length+(bad?', неузгоджених: '+bad:'')+'.';
+  }
   picked=date;
  };
 Object.assign(actions,{
@@ -246,15 +323,21 @@ Object.assign(actions,{
  'slot':v=>{const [m,n]=v.split('|');bookingDialog(null,m,Number(n))},
  'edit-book':v=>bookingView(find(S.bookings,v)),
  'change-book':v=>bookingDialog(find(S.bookings,v)),
- 'cancel-book':async v=>{const n=clone(S),x=find(n.bookings,v),was=x.status;x.status='cancelled';if(window.SalonServer)await saveServer(n);else save(n);dlg.close();render();undoToast('Запис скасовано.',v,was)},
- 'undo-cancel':async v=>{
-  const [id,was]=v.split('|'),n=clone(S),x=find(n.bookings,id);$('#toast').textContent='';
-  if(!x||x.status!=='cancelled'||!C.statuses[was])return;
-  x.status=was;const p=C.occupies(x)&&C.slotProblem(n,x);
-  if(p)return void notify('Не вдалося повернути запис: '+p);
-  if(window.SalonServer)await saveServer(n);else save(n);render();notify('Запис повернено.');
+ 'cancel-book':v=>{
+  const a=find(S.bookings,v),rest=a.series?S.bookings.filter(x=>x.series===a.series&&x.date>a.date&&C.active(x)&&ownCard(x.staffId)):[];
+  if(!rest.length)return cancelBooks([v]);
+  openDialog('Скасувати запис','<p>Скасувати лише цей запис чи всі наступні в серії?</p><div class="form-actions">'+b('Назад','edit-book',v)+b('Лише цей','cancel-one',v,'danger')+b('Цей і наступні: '+(rest.length+1),'cancel-series',v,'danger')+'</div>');
  },
- 'set-status':async v=>{const [id,st]=v.split('|'),n=clone(S),x=find(n.bookings,id);if(!QUICK.some(([k])=>k===st)||!C.active(x))return;x.status=st;if(window.SalonServer)await saveServer(n);else save(n);dlg.close();render();notify(C.statuses[st]+'.')},
+ 'cancel-one':v=>cancelBooks([v]),
+ 'cancel-series':v=>{const a=find(S.bookings,v);return cancelBooks(S.bookings.filter(x=>x.series===a.series&&x.date>=a.date&&C.active(x)&&ownCard(x.staffId)).map(x=>x.id))},
+ 'draft-clear':()=>{localStorage.removeItem(DRAFT);bookingDialog(...reopen)},
+ 'undo':async()=>{
+  $('#toast').textContent='';
+  const done=await runUndo();render();
+  if(dlg.open&&db.querySelector('.call-list'))callList();
+  if(done)notify('Повернено.');
+ },
+ 'set-status':async v=>{const [id,st]=v.split('|'),n=clone(S),x=find(n.bookings,id);if(!QUICK.some(([k])=>k===st)||!C.active(x))return;x.status=st;const toast=await saveUndoable(n,[['bookings',id]],C.statuses[st]+'.');dlg.close();render();toast()},
  'move-start':v=>{moving={id:v};dlg.close();render()},
  'move-stop':()=>{moving=pending=null;dlg.close();render()},
  'move-other':()=>{moving={id:pending.other,first:pending.first};dlg.close();render()},
@@ -262,8 +345,8 @@ Object.assign(actions,{
  'move-save':async()=>{
   const p=C.moveProblem(S,pending);if(p)throw Error(p);
   const n=clone(S);for(const {id,staffId,date,start} of pending)Object.assign(find(n.bookings,id),{staffId,date,start});
-  if(window.SalonServer)await saveServer(n);else save(n);
-  picked=pending[0].date;moving=pending=null;dlg.close();render();notify('Запис перенесено.');
+  const toast=await saveUndoable(n,pending.map(v=>['bookings',v.id]),'Запис перенесено.');
+  picked=pending[0].date;moving=pending=null;dlg.close();render();toast();
  },
  'pick-client':v=>{
   const f=db.querySelector('form'),q=f.elements.clientSearch.value.trim();
@@ -300,9 +383,9 @@ document.addEventListener('change',e=>{
  if(f&&e.target.name==='staffId')f.dataset.own=e.target.value?'1':'';
  if(f&&['serviceId','staffId','date'].includes(e.target.name))f.querySelector('#form-free').innerHTML='';
  if(f&&e.target.name==='start')f.dataset.timed='1';
- if(f&&['clientId','serviceId','staffId','date','start','status','hasDiscount','discountType','pay','certCode','certSum'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
+ if(f&&['clientId','serviceId','staffId','date','start','status','hasDiscount','discountType','pay','certCode','certSum','repeat','repeatEvery','repeatUnit','repeatCount'].includes(e.target.name))bookingFields(f,find(S.bookings,f.dataset.id));
 });
 document.addEventListener('change',e=>{if(['freeService','freeStaff'].includes(e.target.name))freeList()});
-document.addEventListener('input',e=>{if(['discountValue','certCode','certSum'].includes(e.target.name))toPay(e.target.form,find(S.bookings,e.target.form.dataset.id));if(e.target.name==='clientSearch')clientPicker(e.target.form)});
+document.addEventListener('input',e=>{if(['repeatEvery','repeatCount'].includes(e.target.name))repeatInfo(e.target.form);if(['discountValue','certCode','certSum'].includes(e.target.name))toPay(e.target.form,find(S.bookings,e.target.form.dataset.id));if(e.target.name==='clientSearch')clientPicker(e.target.form)});
 // Enter in the search takes the first match instead of submitting the booking.
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.name==='clientSearch'){e.preventDefault();e.target.form.querySelector('#client-found button')?.click()}});

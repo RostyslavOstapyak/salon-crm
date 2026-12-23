@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),https=require('node:https'),crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const derive=promisify(crypto.scrypt);
-const Core=require('../core.js'),Telegram=require('./telegram.cjs'),Monitor=require('./monitor.cjs');
+const Core=require('../core.js'),Telegram=require('./telegram.cjs'),Online=require('./online.cjs'),Monitor=require('./monitor.cjs');
 const root=__dirname, web=path.join(root,'..'), directory=path.resolve(process.env.SALON_DATA_DIR||path.join(root,'server-data'));
 const host=process.env.SALON_HOST||'127.0.0.1',port=Number(process.env.SALON_PORT||8768);
 const tls=Boolean(process.env.SALON_TLS_CERT&&process.env.SALON_TLS_KEY);
@@ -30,6 +30,7 @@ let state=fs.existsSync(file)?json(file):{rev:0,data:Core.empty(),users:[],audit
 if(!Number.isSafeInteger(state.rev)||!Core.valid(state.data)||!Array.isArray(state.users)||!Array.isArray(state.audit))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 state.roles??=Core.defaultRoles();
 state.telegram??=Telegram.defaults();
+state.telegram.events.request??=true;
 state.telemetry??=Monitor.defaults();
 state.telemetry.actions??=true;
 Core.tidy(state.data);
@@ -73,7 +74,16 @@ function changes(prev,next){
  if(!same([prev.staffFields,prev.serviceFields],[next.staffFields,next.serviceFields]))add('staff','Змінено поля карток співробітників і послуг');
  if(prev.noShowLimit!==next.noShowLimit)add('clients','Змінено поріг неявок');
  if(!same(prev.cardFields,next.cardFields))add('bookings','Змінено вміст картки запису в календарі');
+ if(!same(prev.online,next.online))add('bookings','Змінено налаштування онлайн-запису',true);
  return out;
+}
+// Дії клієнтів з сайту не витісняють знімки й журнал команди: свій ліміт і там, і там.
+const guest='Онлайн';let guestBackupAt=0;
+const keepAudit=list=>{let extra=list.filter(a=>a.by===guest).length-200,team=list.filter(a=>a.by!==guest).length-800;return list.filter(a=>a.by===guest?extra--<=0:team--<=0)};
+function backup(prefix,keep){
+ const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+ atomic(path.join(backupDir,prefix+'-'+stamp+'-'+crypto.randomBytes(4).toString('hex')+'.json'),JSON.stringify(state));
+ return ()=>{try{const mine=new RegExp('^'+prefix+'-[\\dTA-Z-]+-[\\da-f]{8}\\.json$'),files=fs.readdirSync(backupDir).filter(x=>mine.test(x)).sort().reverse();for(const name of files.slice(keep))fs.unlinkSync(path.join(backupDir,name))}catch(e){console.error('Backup retention:',e.code)}};
 }
 function commit(n,by,event,items=[]){
  const who=[...n.data.staff,...state.data.staff].find(m=>m.login===by)?.name||(n.users.find(u=>u.name===by)?.role==='owner'?'Власник':by);
@@ -84,13 +94,12 @@ function commit(n,by,event,items=[]){
  if(!alertsOn())n.alertedAt=entry.at;
  if(items.length)entry.items=items.slice(0,20);
  if(items.length>20)entry.more=items.length-20;
- n.audit=[...state.audit,entry].slice(-800);
+ n.audit=keepAudit([...state.audit,entry]);
  // Save the last good copy before replacing the only working state.
- const stamp=new Date().toISOString().replace(/[:.]/g,'-');
- const backup='snapshot-'+stamp+'-'+crypto.randomBytes(4).toString('hex')+'.json';
- atomic(path.join(backupDir,backup),JSON.stringify(state));
+ let prune=()=>{};
+ if(by!==guest)prune=backup('snapshot',40);else if(Date.now()-guestBackupAt>=3600000){prune=backup('online',24);guestBackupAt=Date.now()}
  const text=JSON.stringify(n);atomic(file,text);state=n;size=Buffer.byteLength(text);queueAlert();
- try{const files=fs.readdirSync(backupDir).filter(x=>/^snapshot-[\dTA-Z-]+-[\da-f]{8}\.json$/.test(x)).sort().reverse();for(const name of files.slice(40))fs.unlinkSync(path.join(backupDir,name))}catch(e){console.error('Backup retention:',e.code)}
+ prune();
 }
 let size=fs.statSync(file).size;
 const stats=()=>({size,clients:state.data.clients.length,bookings:state.data.bookings.length,avgMs:Monitor.average(),samples:Monitor.samples()});
@@ -130,7 +139,7 @@ const sessionFile=path.join(directory,'sessions.json'),digest=t=>crypto.createHa
 try{for(const [k,v] of Object.entries(json(sessionFile)))if(v.until>Date.now()&&state.users.some(u=>u.name===v.name&&u.enabled))sessions.set(k,v)}catch(e){if(e.code!=='ENOENT')console.error('Sessions:',e.code||e.name)}
 const saveSessions=()=>atomic(sessionFile,JSON.stringify(Object.fromEntries(sessions)));
 function dropSessions(name){let n=0;for(const [k,v] of sessions)if(v.name===name){sessions.delete(k);n++}if(n)saveSessions()}
-const prune=setInterval(()=>{const now=Date.now();for(const [k,v] of sessions)if(v.until<=now)sessions.delete(k);for(const [k,v] of failures)if(v.until<=now)failures.delete(k)},90000);prune.unref();
+const prune=setInterval(()=>{const now=Date.now();for(const [k,v] of sessions)if(v.until<=now)sessions.delete(k);for(const [k,v] of failures)if(v.until<=now)failures.delete(k);for(const [k,v] of undos)if(v.until<=now)undos.delete(k)},90000);prune.unref();
 const username=x=>String(x||'').trim().toLowerCase();
 const checkName=x=>/^[a-z0-9][a-z0-9_.-]{2,31}$/.test(x);
 const longEnough=x=>typeof x==='string'&&x.length>=12&&x.length<=160;
@@ -167,6 +176,8 @@ const staticFiles={'/':asset('index.html','text/html'),'/styles.css':asset('styl
 // The interface scripts are exactly those index.html lists.
 for(const [,name] of fs.readFileSync(path.join(web,'index.html'),'utf8').matchAll(/src="(app\/[\w\/-]+\.js)"/g))staticFiles['/'+name]=asset(name,'text/javascript');
 // Installable app: only the server version gets the manifest and the service worker.
+// Сторінка клієнта окремо: її немає в кеші застосунку команди.
+const publicFiles={'/book':asset('book.html','text/html',root),'/book.js':asset('book.js','text/javascript',root),'/book.css':asset('book.css','text/css',root)};
 staticFiles['/manifest.webmanifest']=asset('manifest.webmanifest','application/manifest+json',root);
 for(const n of [180,192,512])staticFiles['/icon-'+n+'.png']=[path.join(root,'icon-'+n+'.png'),'image/png'];
 function staticBody(p){
@@ -214,6 +225,7 @@ function visible(data,who){
  if(!p.mailing)delete rest.mailings;
  if(!p.tagView)delete rest.clientTags;
  if(!seesTasks(p))delete rest.tasks;
+ else if(!p.clientView&&rest.tasks)rest.tasks=rest.tasks.map(x=>x.kind==='request'?{...x,phone:'—'}:x);
  // The economy screen counts certificate payments: without the certificate right, codes and names are masked.
  if(!p.certView){if(p.economy&&rest.certificates)rest.certificates=rest.certificates.map(({name,note,service,...c},i)=>({...c,code:'HID-'+i.toString(36).toUpperCase().padStart(4,'0'),...(c.kind==='service'?{service:'—'}:{})}));else delete rest.certificates}
  if(!p.supplyView)delete rest.supplies;
@@ -222,15 +234,19 @@ function visible(data,who){
  return {...rest,staff,clients:p.tagView?clients:clients.map(({tags,...c})=>c),bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{}),...(p.economy&&payouts?{payouts}:{})};
 }
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
+// «Відмінити»: хто щойно змінив запис, може повернути його рівно в попередній вигляд, доки ніхто інший його не чіпав.
+const undos=new Map();
+const undoOf=(name,current,sent)=>{const g=undos.get(name+'|'+sent.id);return g&&g.until>Date.now()&&same(current,g.after)&&same(sent,g.before)?g:null};
 function merge(data,who,sent){
  // New card field definitions are applied first: values of removed fields go from every record, seen or not.
  if(!same([data.staffFields,data.serviceFields],[sent.staffFields,sent.serviceFields])){if(!permsOf(who).fieldEdit)fail(403,'Ваша роль не дозволяє цю зміну.');data=Core.pruneFields({...data,staffFields:sent.staffFields,serviceFields:sent.serviceFields})}
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
- if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields','noShowLimit','certMonths','certDesign','supplyTracking','supplyThreshold'].every(k=>same(seen[k],sent[k])))deny();
- const apply=(key,change,unchanged=()=>false)=>{
+ if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields','noShowLimit','certMonths','certDesign','recurring','supplyTracking','supplyThreshold','online'].every(k=>same(seen[k],sent[k])))deny();
+ const apply=(key,change,unchanged=()=>false,removable=false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
-  if(got.size!==list.length||!seen[key].every(x=>got.has(x.id)))deny();
+  if(got.size!==list.length||!removable&&!seen[key].every(x=>got.has(x.id)))deny();
+  for(const x of seen[key])if(!got.has(x.id))next.delete(x.id);
   for(const x of list){const v=view.get(x.id);if(v&&same(v,x)||!v&&unchanged(x))continue;if(!v&&next.has(x.id))deny();next.set(x.id,change(x,v,next.get(x.id)))}
   return [...next.values()];
  };
@@ -240,6 +256,7 @@ function merge(data,who,sent){
  // Without the tag right the browser never gets tags: it may not send any, and the stored ones stay.
  const clients=apply('clients',(x,v,old)=>{if(!p.clientEdit||x.archived!==old?.archived||!p.tagView&&x.tags!==undefined)deny();return !p.tagView&&old?.tags?{...x,tags:old.tags}:x},stale);
  const bookings=apply('bookings',(x,v)=>{
+  if(v&&undoOf(who.name,v,x))return x;
   if(p.bookOwn&&(!mine||x.staffId!==mine||v&&v.staffId!==mine))deny();
   const cancel=x.status==='cancelled'&&v?.status!=='cancelled';
   if(cancel&&!p.bookCancel)deny();
@@ -264,10 +281,14 @@ function merge(data,who,sent){
   if(!p.serviceEdit&&!(p.teamEdit&&v&&same({...v,staffIds:x.staffIds},x))||!Array.isArray(x.staffIds))deny();
   const shown=new Set(seen.staff.map(m=>m.id));
   return {...x,staffIds:[...x.staffIds,...(old?.staffIds.filter(i=>!shown.has(i))||[])]};
- });
+ },undefined,p.serviceEdit);
  const next={...data,clients,bookings,staff,services};
  if(!same(seen.expenses,sent.expenses)){if(!p.economy)deny();next.expenses=sent.expenses}
- if(!same(seen.tasks,sent.tasks)){if(!seesTasks(p))deny();next.tasks=sent.tasks}
+ if(!same(seen.tasks,sent.tasks)){
+  if(!seesTasks(p))deny();next.tasks=sent.tasks;
+  // Без доступу до клієнтів телефон заявки не видно: лишається збережений, нових заявок браузер не створює.
+  if(!p.clientView&&Array.isArray(sent.tasks))next.tasks=sent.tasks.map(x=>x?.kind!=='request'?x:{...x,phone:(data.tasks||[]).find(y=>y.id===x.id&&y.kind==='request')?.phone??deny()});
+ }
  if(!same(seen.mailings,sent.mailings)){if(!p.mailing)deny();next.mailings=sent.mailings}
  if(!same(seen.certificates,sent.certificates)){
   if(!p.certEdit||!Array.isArray(sent.certificates))deny();
@@ -279,15 +300,23 @@ function merge(data,who,sent){
  if(!same(seen.payouts,sent.payouts)){if(!p.economy)deny();next.payouts=sent.payouts}
  return next;
 }
-function checkCalendar(next,prev){
+function checkCalendar(next,prev,by,restore){
  if(!Core.valid(next))fail(422,'Некоректні дані календаря.');
  const current=new Map(prev.bookings.map(x=>[x.id,x]));
+ // Лише в новій серії записи після першого можуть лягти на зайнятий час: вони видні як неузгоджені.
+ const had=new Set(prev.bookings.map(x=>x.series)),series=new Map(),loose=new Set();
+ for(const a of next.bookings)if(a.series&&!had.has(a.series)&&!current.has(a.id))series.set(a.series,[...series.get(a.series)||[],a]);
+ if(!restore&&prev.recurring)for(const list of series.values()){
+  if(list.length>Core.seriesMax)fail(422,'У серії забагато записів.');
+  for(const a of list.sort((x,y)=>x.date.localeCompare(y.date)).slice(1))loose.add(a.id);
+ }
  for(const a of next.bookings){
   const old=current.get(a.id);
   if(!Core.occupies(a))continue;
   const changed=!old||!Core.occupies(old)||['date','staffId','start','duration','serviceId'].some(k=>old[k]!==a[k]);
   if(changed){
-   const msg=Core.slotProblem(next,a);if(msg)fail(422,msg);
+   // Відновлення копії та відмінена дія повертають накладання, яке вже було.
+   const msg=loose.has(a.id)||restore&&a.series||old&&undoOf(by,old,a)?.bad?'':Core.slotProblem(next,a);if(msg)fail(422,msg);
    if((!old||old.staffId!==a.staffId||old.serviceId!==a.serviceId)&&!next.services.find(x=>x.id===a.serviceId).staffIds.includes(a.staffId))fail(422,'Майстер не виконує цю послугу.');
   }
  }
@@ -301,6 +330,7 @@ async function route(req,res){
   if(!allowedHost.has(String(req.headers.host||'').toLowerCase()))fail(421,'Адреса сервера не збігається.');
   const u=new URL(req.url,origin),p=u.pathname,method=req.method;
   if(method==='GET'&&Object.hasOwn(staticFiles,p)){const v=staticBody(p);res.writeHead(200,{'Content-Type':staticFiles[p][1]});return res.end(v)}
+  if(method==='GET'&&Object.hasOwn(publicFiles,p)){res.writeHead(200,{'Content-Type':publicFiles[p][1]});return res.end(fs.readFileSync(publicFiles[p][0]))}
   if(method==='GET'&&p==='/sw.js'){const v=serviceWorker();res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});return res.end(v)}
   if(p==='/api/data')res.on('finish',()=>{if(res.statusCode===200)Monitor.sample(performance.now()-(req.readAt||started));checkHealth()});
   if(method==='GET'&&p==='/api/session'){const who=userFor(req);if(who)renew(req,res);return respond(res,200,{setup:!state.users.length,user:who?publicUser(who):null})}
@@ -316,6 +346,15 @@ async function route(req,res){
    failures.set(pair,{n:(one?.n||0)+1,until:now+600000});failures.set(ip,{n:(all?.n||0)+1,until:all?.until||now+600000});
    return ()=>{failures.delete(pair);const x=failures.get(ip);if(x)x.n--};
   };
+  if(method==='GET'&&p==='/api/book'){Online.read(ip);return respond(res,200,Online.catalog(state.data))}
+  if(method==='GET'&&p==='/api/book/slots'){Online.read(ip);return respond(res,200,Online.slots(state.data,u.searchParams.get('service'),u.searchParams.get('staff'),u.searchParams.get('date')))}
+  if(method==='POST'&&p==='/api/book'){
+   Online.attempt(ip);
+   const b=await body(req,16384),sent=Online.allowSend(ip),r=Online.submit(state.data,b);
+   sent();
+   if(r.data){const before=state.data;commit({...state,rev:state.rev+1,data:r.data},guest,'online-booking',[{type:'bookings',text:r.note}]);Telegram.notify(state.telegram,before,r.data)}
+   return respond(res,200,{ok:true,kind:r.kind});
+  }
   if(method==='POST'&&(p==='/api/login'||p==='/api/setup')){
    const b=await body(req,16384);const name=username(b.name),passed=attempt(name);
    if(p==='/api/setup'){
@@ -379,7 +418,7 @@ async function route(req,res){
    if(!b.data||typeof b.data!=='object')fail(422,'Некоректні дані календаря.');
    let next=b.data;
    if(who.role!=='owner')next=merge(state.data,who,b.data);
-   checkCalendar(next,state.data);
+   checkCalendar(next,state.data,who.name,b.restore===true&&who.role==='owner');
    // Відновлення копії власником не чіпає старі імена; усе інше нове чи змінене перевіряється.
    if(!(b.restore===true&&who.role==='owner')){const was=new Map(state.data.clients.map(c=>[c.id,c.name]));for(const c of next.clients){const p=c.name!==was.get(c.id)&&Core.nameProblem(c.name);if(p)fail(400,p)}}
    const items=changes(state.data,next);
@@ -397,6 +436,8 @@ async function route(req,res){
    const before=state.data;
    closed.forEach(dropSessions);
    commit({...state,rev:state.rev+1,data:next,users},who.name,'calendar-update',items);
+   const stored=new Map(before.bookings.map(a=>[a.id,a]));
+   for(const a of next.bookings){const o=stored.get(a.id);if(!o||same(o,a))continue;const key=who.name+'|'+a.id;if(undoOf(who.name,o,a))undos.delete(key);else undos.set(key,{before:o,after:a,until:Date.now()+60000,bad:Boolean(Core.slotProblem(before,o))})}
    Telegram.notify(state.telegram,before,next);
    return respond(res,200,{rev:state.rev});
   }
@@ -472,7 +513,7 @@ async function route(req,res){
    return respond(res,200,{ok:true});
   }
   fail(404,'Не знайдено.');
- }catch(e){if(!e.status)console.error('Request error:',e.code||e.name);if(!res.headersSent)respond(res,e.status||500,{error:e.status?e.message:'Не вдалося виконати операцію. Дані не перезаписано.'});else res.end()}
+ }catch(e){if(!e.status)console.error('Request error:',e.code||e.name);if(!res.headersSent)respond(res,e.status||500,{error:e.status?e.message:'Не вдалося виконати операцію. Дані не перезаписано.',...(e.field?{field:e.field}:{})});else res.end()}
 }
 const server=tls?https.createServer({key:fs.readFileSync(process.env.SALON_TLS_KEY),cert:fs.readFileSync(process.env.SALON_TLS_CERT),minVersion:'TLSv1.2'},route):http.createServer(route);
 // A large database takes a while on a slow mobile link.

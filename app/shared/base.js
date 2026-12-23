@@ -17,7 +17,42 @@ let S, warning='', picked=today(), filter='all', scheduler='', special=picked, s
 if(window.SalonServer)S=window.SalonServer.initial.data;else try{const raw=localStorage.getItem(KEY);S=raw?C.tidy(JSON.parse(raw)):C.sample();if(!C.valid(S))throw Error();if(!raw)localStorage.setItem(KEY,JSON.stringify(S))}catch{warning='Локальні дані не вдалося прочитати або зберегти. Перевірте налаштування браузера. Якщо маєте резервну копію, її можна відновити в «Налаштуваннях».';S=C.sample()}
 function save(next){if(!C.valid(next))throw Error('Дані мають помилки. Зміни не записано.');try{localStorage.setItem(KEY,JSON.stringify(next))}catch{throw Error('Браузер не зберіг зміни. Перевірте дозволи та вільне місце.')}S=next;warning=''}
 async function saveServer(next){if(!C.valid(next))throw Error('Некоректні дані.');await window.SalonServer.save(next);S=next;warning=''}
-function notify(msg){const t=$('#toast');t.textContent=msg;clearTimeout(tm);tm=setTimeout(()=>t.textContent='',4600)}
+function notify(msg){const t=$('#toast');t.className='';t.textContent=msg;clearTimeout(tm);tm=setTimeout(()=>t.textContent='',4600)}
+// «Відмінити»: пам'ятаємо лише змінені записи, а не всю базу.
+let undoing=null;
+const snap=(s,key,id)=>(s[key]||[]).find(x=>x.id===id);
+// refs: [[колекція, id]]; extra повертає пов'язане, що зникло разом із записом.
+async function saveUndoable(next,refs,msg,extra){
+ const prev=S,list=refs.map(([key,id])=>{const old=snap(prev,key,id);return {key,id,before:old&&clone(old),at:(prev[key]||[]).indexOf(old),had:Boolean(old&&key==='bookings'&&C.slotProblem(prev,old))}});
+ if(window.SalonServer)await saveServer(next);else save(next);
+ for(const c of list){const now=snap(S,c.key,c.id);c.after=now&&clone(now)}
+ undoing={list,extra};
+ return ()=>{
+  notify(msg);const t=$('#toast');t.className='undo';
+  if(dlg.open)dlg.append(t);
+  t.innerHTML='<span>'+esc(msg)+' ·</span>'+b('Відмінити','undo','','tiny')+'<i class="undo-bar" aria-hidden="true"></i>';
+  clearTimeout(tm);tm=setTimeout(()=>{t.textContent='';t.className=''},8000);
+ };
+}
+dlg.addEventListener('close',()=>document.body.append($('#toast')));
+// true: повернено; інакше повідомлення вже показано.
+async function runUndo(retry=true){
+ const u=undoing;if(!u)return false;
+ if(u.list.some(c=>JSON.stringify(snap(S,c.key,c.id)??null)!==JSON.stringify(c.after??null))){undoing=null;notify('Уже змінено кимось іншим.');return false}
+ const n=clone(S);
+ for(const c of u.list){const l=n[c.key]??=[],i=l.findIndex(x=>x.id===c.id);if(!c.before)l.splice(i,1);else if(i<0)l.splice(c.at,0,clone(c.before));else l[i]=clone(c.before)}
+ u.extra?.(n);
+ for(const c of u.list){
+  const v=c.before;if(c.key!=='bookings'||c.had||!v||!C.occupies(v))continue;
+  const a=c.after;if(a&&C.occupies(a)&&['date','start','staffId'].every(k=>a[k]===v[k]))continue;
+  const p=C.slotProblem(n,v);if(p){notify('Не вдалося повернути запис: '+p);return false}
+ }
+ try{if(window.SalonServer)await saveServer(n);else save(n)}catch(e){
+  // 409: база вже свіжа, тож перевіряємо цей запис ще раз.
+  if(e.status===409&&retry)return runUndo(false);throw e;
+ }
+ undoing=null;return true;
+}
 function err(form,msg){form.querySelector('.error').textContent=msg}
 function head(title,desc,action=''){return '<header class="page-head"><div><h1>'+title+'</h1><p class="sub">'+desc+'</p></div>'+action+'</header>'}
 function empty(text){return '<p class="page-note">'+text+'</p>'}

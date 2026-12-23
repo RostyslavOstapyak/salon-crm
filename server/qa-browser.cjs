@@ -26,6 +26,41 @@ await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceSca
 await evaluate("(()=>{const f=document.querySelector('form');f.elements.name.value="+JSON.stringify(testCred.name)+";f.elements.password.value="+JSON.stringify(testCred.password)+";f.requestSubmit()})()");
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Календар'&&typeof S!=='undefined'"));
 console.log('Browser: login opens actual calendar');
+// Онлайн-запис: сторінка клієнта на телефоні, а далі заявка в CRM.
+await evaluate("(async()=>{window.kept=clone(S);const n=C.sample();n.online={on:true,days:30,lead:0,prices:true,phone:'+380441234567',address:''};await saveServer(n);sessionStorage.kept=JSON.stringify(window.kept)})()");
+await evaluate("(()=>{location.hash='settings';render();document.querySelector('[data-act=settings-tab][data-id=salon]').click()})()");await delay(80);
+if(!await evaluate("!!document.querySelector('[data-form=online] [name=on]:checked')&&!!document.querySelector('[data-act=copy-book]')"))throw Error('online booking settings for the owner');
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+await call('Page.navigate',{url:entry+'/book'});
+await poll(()=>evaluate("!!document.querySelector('#services button')&&!document.querySelector('#form').hidden"));
+const fillContacts=name=>"(()=>{const f=document.querySelector('#form');f.elements.name.value='"+name+"';f.elements.phone.value='067 555 44 33';f.requestSubmit()})()";
+await evaluate("(()=>{document.querySelectorAll('#services button')[1].click();document.querySelectorAll('#staff button')[1].click()})()");
+let found=false;
+for(let i=1;i<20&&!found;i++){
+ await evaluate("(()=>{const d=document.querySelector('#date'),x=new Date(d.min+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+"+i+");d.value=x.toISOString().slice(0,10);d.dispatchEvent(new Event('change'))})()");
+ await delay(150);found=await evaluate("!!document.querySelector('#times [data-time]')");
+}
+if(!found)throw Error('no free times on the public page');
+await evaluate("document.querySelector('#times [data-time]').click()");
+if(!await evaluate("document.querySelector('#send').textContent==='Записатися'&&document.documentElement.scrollWidth<=390&&[...document.querySelectorAll('#form button,#form input:not([name=website])')].every(x=>x.getBoundingClientRect().height>=44)"))throw Error('390px: public booking page');
+await evaluate(fillContacts('Онлайн Гість'));
+await poll(()=>evaluate("!document.querySelector('#done').hidden&&document.querySelector('#done-title').textContent==='Ви записані'"));
+await evaluate("document.querySelector('#again').click()");await delay(300);
+await poll(()=>evaluate("!!document.querySelector('#services button')&&!document.querySelector('#form').hidden"));
+await evaluate(fillContacts('Гість Заявка'));
+await poll(()=>evaluate("document.querySelector('#done-title')?.textContent==='Заявку прийнято'"));
+if(await evaluate("performance.getEntriesByType('resource').some(x=>/api\\/(data|session)/.test(x.name))"))throw Error('the public page asks for CRM data');
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+await call('Page.navigate',{url:entry});
+await poll(()=>evaluate("typeof S!=='undefined'&&!!document.querySelector('[data-nav=calendar]')&&S.tasks?.some(x=>x.kind==='request')"));
+await evaluate("(()=>{location.hash='calendar';render();callList()})()");
+if(!await evaluate("(()=>{const t=document.querySelector('#dialog').textContent;return t.includes('Заявка з сайту')&&t.includes('Гість Заявка')})()"))throw Error('the request is not in the task list');
+await evaluate("document.querySelector('#dialog [data-act=request-book]').click()");
+if(!await evaluate("document.querySelector('#dialog [name=requestId]')&&document.querySelector('#dialog [name=inlinePhone]').value==='+380675554433'||document.querySelector('#dialog [name=clientId]').value!=='__new'"))throw Error('booking form is not filled from the request');
+await evaluate("(()=>{const f=document.querySelector('#dialog form');f.elements.date.value=C.add(today(),2);bookingFields(f,null);const t=document.querySelector('#slot-hints [data-act=use-time]');if(t)t.click();f.requestSubmit()})()");
+await poll(()=>evaluate("S.tasks.find(x=>x.kind==='request').done&&S.bookings.filter(a=>a.online).length===2"));
+await evaluate("(async()=>{await saveServer(JSON.parse(sessionStorage.kept));dlg.close();picked=today();render()})()");
+console.log('Browser: client books and leaves a request on /book, the salon turns the request into a booking');
 await poll(()=>evaluate("navigator.serviceWorker.ready.then(async()=>(await caches.keys()).some(k=>k.startsWith('salon-shell-'))&&!!(await caches.match('/server-ui.js')))"));
 for(const theme of ['dark','light'])for(const [width,height] of [[390,844],[1440,900]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
  if(!await evaluate("(()=>{document.documentElement.dataset.theme='"+theme+"';const n=document.querySelector('#net'),r=n.getBoundingClientRect(),t=document.querySelector('.theme-toggle').getBoundingClientRect();return !n.hidden&&n.textContent.includes('Збережено')&&r.right<=t.left&&document.documentElement.scrollWidth<=innerWidth})()"))throw Error(width+'px '+theme+': saved indicator');
