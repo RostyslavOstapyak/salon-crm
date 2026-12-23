@@ -17,6 +17,10 @@ const touch=()=>phone()||matchMedia('(pointer:coarse)').matches;
 function focusFirst(){if(!touch())[...db.querySelectorAll('input:not([type=hidden],[type=checkbox],[type=radio],[type=file]),select,textarea')].find(x=>x.getClientRects().length)?.focus()}
 function form(type,id,body,saveLabel='Зберегти'){return '<form data-form="'+type+'" data-id="'+esc(id||'')+'"><div class="form-grid">'+body+'</div><div class="error" role="alert"></div><div class="form-actions"><button class="btn primary">'+saveLabel+'</button></div></form>'}
 function getRange(f,i,pauses){if(!f.get('on'+i))return null;const a=C.min(f.get('from'+i)),z=C.min(f.get('to'+i)),p=f.get('pauseFrom'+i),q=f.get('pauseTo'+i);const r=C.row(a,z,pauses&&(p||q)?C.row(C.min(p),C.min(q)):null);if(!C.shiftOK(r))throw Error('Зміна має закінчуватися після початку, а перерва має бути повністю всередині зміни.');return r}
+// Власні поля карток співробітника й послуги.
+const cardInputs=(defs,old)=>(defs||[]).map(d=>field(esc(d.name),input('field-'+d.id,'text',old?.fields?.[d.id]||'','maxlength="500"'),true)).join('');
+function readCardFields(v,fd,defs){if(!defs?.length)return;const list=defs.map(d=>[d.id,String(fd.get('field-'+d.id)||'').trim()]).filter(x=>x[1]);if(list.length)v.fields=Object.fromEntries(list);else delete v.fields}
+const cardText=(x,defs)=>(defs||[]).filter(d=>x.fields?.[d.id]).map(d=>d.name+': '+x.fields[d.id]).join(' · ');
 Object.assign(actions,{
  'close':()=>dlg.close(),
  'show-conflicts':()=>openDialog('Конфлікти графіка',conflictList())

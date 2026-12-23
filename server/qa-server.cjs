@@ -89,6 +89,21 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await check('/api/team/role',200,post({name:'reception',role:'admin'},owner));
   assert.deepEqual((await data(owner)).data.clients[0].tags,['vip']);
   pass('Only the owner defines client tags and fields; values need client rights and stay hidden without them');}
+ {const copy=v=>JSON.parse(JSON.stringify(v)),[{roles}]=await check('/api/team',200,{cookie:owner});
+  assert(roles.find(r=>r.id==='admin').perms.tagView&&!roles.find(r=>r.id==='master').perms.tagView,'master does not see tags by default');
+  const off=copy(roles);off.find(r=>r.id==='admin').perms.tagView=false;await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:off}});
+  let v=await data(desk);assert(v.data.clients.length&&!v.data.clientTags&&v.data.clientFields&&v.data.clients.every(c=>!('tags' in c)),'no tags in the answer');
+  const forged=copy(v.data);forged.clients[0].tags=['vip'];await check('/api/data',403,put(desk,v.rev,forged));
+  const own=copy(v.data);own.clients[1].tags=[];await check('/api/data',403,put(desk,v.rev,own));
+  const edit=copy(v.data);edit.clients[0].note='без тегів';await check('/api/data',200,put(desk,v.rev,edit));
+  assert.deepEqual((await data(owner)).data.clients[0].tags,['vip'],'stored tags survive an edit without the tag right');
+  await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});assert.deepEqual((await data(desk)).data.clients[0].tags,['vip']);
+  pass('Client tags need their own right: absent from the answer, 403 on change, kept on other edits');}
+ {const copy=v=>JSON.parse(JSON.stringify(v)),add=async(who,code,id)=>{const v=await data(who),x=copy(v.data);x.clients.push({id,name:'Імпортований '+id,phone:''});await check('/api/data',code,{method:'PUT',data:{rev:v.rev,data:x,import:true},cookie:who})};
+  await add(desk,403,'imp-a');await add(owner,200,'imp-b');
+  const v=await data(owner),x=copy(v.data);x.clients=x.clients.filter(c=>c.id!=='imp-b');await check('/api/data',200,put(owner,v.rev,x));
+  const w=await data(owner),bad=copy(w.data);bad.clients[0].consent='так';await check('/api/data',422,put(owner,w.rev,bad));
+  pass('CSV import is the owner’s only; a bad consent date is rejected');}
  {const copy=v=>JSON.parse(JSON.stringify(v));
   const attempt=async(who,code,change,extra={})=>{const v=await data(who),x=copy(v.data);change(x);return check('/api/data',code,{method:'PUT',data:{rev:v.rev,data:x,...extra},cookie:who})};
   await attempt(desk,400,d=>d.clients.push({id:'bad',name:'123',phone:''}));
@@ -267,6 +282,27 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
    const o2=await data(owner),y2=JSON.parse(JSON.stringify(o2.data));y2.staff.find(m=>m.id==='hired').hidden=true;await check('/api/data',200,put(owner,o2.rev,y2));y2.staff.find(m=>m.id==='hired').hidden=false;await check('/api/data',422,put(owner,(await data(owner)).rev,y2));
    pass('Calendar visibility is set by the owner only');}
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});
+  // TEAM-01, CL-05, SVC-01: причини відсутності, власні поля карток і картинка послуги.
+  {const copy=v=>JSON.parse(JSON.stringify(v)),put1=async(who,code,change)=>{const v=await data(who),x=copy(v.data);change(x);return check('/api/data',code,put(who,v.rev,x))};
+   const away=d=>{d.staff[0].overrides['2030-05-01']=null;d.staff[0].reasons={'2030-05-01':'sick'}};
+   await put1(hc,403,away);await put1(owner,200,away);await put1(owner,422,d=>d.staff[0].reasons['2030-05-01']='holiday');
+   await put1(hc,403,d=>d.staffFields=[{id:'sf',name:'Розмір форми'}]);
+   await put1(desk,200,d=>{d.staffFields=[{id:'sf',name:'Розмір форми'}];d.serviceFields=[{id:'vf',name:'Матеріал'}]});
+   await put1(desk,403,d=>d.staff[0].fields={sf:'M'});
+   await put1(owner,200,d=>{d.staff[0].fields={sf:'M'};d.services[0].fields={vf:'олія'}});
+   assert((await data(hc)).data.staff.every(m=>m.id===(mine.data.staff[0].id)||!m.fields));
+   await put1(owner,422,d=>d.staff[0].fields={nope:'x'});
+   await put1(desk,200,d=>{d.staffFields=[];d.serviceFields=[];for(const x of [...d.staff,...d.services])delete x.fields});
+   const clean=(await data(owner)).data;assert([...clean.staff,...clean.services].every(x=>!x.fields));
+   const pic='data:image/jpeg;base64,AAAA';
+   await put1(desk,403,d=>d.services[0].image=pic);await put1(owner,200,d=>d.services[0].image=pic);
+   for(const bad of ['data:image/svg+xml;base64,AAAA','data:image/jpeg;base64,'+'A'.repeat(40000),'http://x/a.jpg'])await put1(owner,422,d=>d.services[0].image=bad);
+   assert((await request('/')).headers.get('content-security-policy').includes("img-src 'self' data:"));
+   const [{roles:list}]=await check('/api/team',200,{cookie:owner}),off=copy(list);off.find(r=>r.id==='admin').perms.fieldEdit=false;
+   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:off}});await put1(desk,403,d=>d.staffFields=[{id:'sf',name:'Інше'}]);
+   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:list}});
+   await put1(owner,200,d=>{delete d.services[0].image;delete d.staff[0].reasons;delete d.staff[0].overrides['2030-05-01']});
+   pass('Absence reasons, card fields and service pictures: 403 without the right, removed field values are erased, bad values are refused');}
   cur=await data(owner);const bye=JSON.parse(JSON.stringify(cur.data));bye.staff.find(m=>m.id==='hired').left=C.dateKey();
   await check('/api/data',200,put(owner,cur.rev,bye));
   await check('/api/data',401,{cookie:hc});await check('/api/login',401,post({name:'halyna',password:pw}));
@@ -420,6 +456,31 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   await assert.rejects(hit('/api/logout','POST'),/offline/);await assert.rejects(hit('/api/data'),/offline/);
   for(const lost of [()=>reply({},401),()=>reply({setup:false,user:null})]){online=true;reply({rev:2,user:{}});await hit('/api/data');lost();await hit('/api/session');assert(!stores.has('salon-data'))}
   pass('Installable app: manifest, icons, versioned cache; offline shows the last data only until sign-out');}
+ {const json=x=>JSON.parse(JSON.stringify(x)),start=json((await data(owner)).data),[{roles}]=await check('/api/team',200,{cookie:owner});
+  const pw='supply-test-only-135790';await check('/api/team',201,post({name:'supplyqa',password:pw,role:'admin'},owner));
+  const [,login]=await check('/api/login',200,post({name:'supplyqa',password:pw}));const sq=getCookie(login);
+  const set=async on=>{const l=json(roles);l.find(r=>r.id==='admin').perms=Object.fromEntries(C.permKeys.map(k=>[k,on.includes(k)]));await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles:l}})};
+  const own=async change=>{const v=await data(owner),x=json(v.data);change(x);await check('/api/data',200,put(owner,v.rev,x))};
+  const seed=C.sample();for(const a of seed.bookings)if(a.serviceId==='classic'&&a.date>=C.dateKey())a.status='done';
+  seed.supplies=[{id:'oil',name:'Олія',uses:10,since:C.dateKey()}];seed.services[0].supplyId='oil';seed.supplyTracking=true;
+  await own(x=>{for(const k of Object.keys(x))delete x[k];Object.assign(x,seed)});
+  const month=C.dateKey().slice(0,7),range='/api/report?from='+month+'-01&to='+C.monthDays(month).at(-1);
+  await set(['bookView','bookOwn']);
+  let v=await data(sq);assert(!('supplies' in v.data)&&!('supplyUsed' in v.data));await check(range,403,{cookie:sq});await check(range,401);
+  let x=json(v.data);x.supplies=[{id:'h',name:'Чуже'}];await check('/api/data',403,put(sq,v.rev,x));
+  await set(['bookView','bookOwn','supplyView']);v=await data(sq);
+  assert(v.data.supplies.length===1&&v.data.bookings.length===0&&v.data.supplyUsed.oil.used===3,'the count comes from the server when the role does not see every booking');
+  x=json(v.data);x.supplies[0].buy=true;await check('/api/data',403,put(sq,v.rev,x));
+  await set(['bookView','bookOwn','supplyView','supplyEdit']);v=await data(sq);x=json(v.data);x.supplies[0].buy=true;await check('/api/data',200,put(sq,v.rev,x));
+  v=await data(sq);x=json(v.data);x.supplyTracking=false;await check('/api/data',403,put(sq,v.rev,x));
+  const full=(await data(owner)).data;assert(full.supplies[0].buy&&full.bookings.length===seed.bookings.length&&!('supplyUsed' in full));
+  pass('Supplies need their own right (403 without it); settings are the owner’s; counts survive a partial view');
+  await check(range,403,{cookie:sq});await set(['economy']);
+  const csv=(await check(range,200,{cookie:sq}))[0].csv;assert(csv.startsWith('\ufeff')&&csv.includes('Марія Левчук'));
+  await check('/api/report?from=2026-02-01&to=2026-01-01',422,{cookie:owner});
+  pass('The report CSV is served only to roles with the economy right');
+  await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});await check('/api/team/disable',200,post({name:'supplyqa'},owner));
+  await own(y=>{for(const k of Object.keys(y))delete y[k];Object.assign(y,start)});}
  const bt=spawn(process.execPath,['--expose-internals',path.join(__dirname,'qa-browser.cjs')],{env:{...process.env,SALON_TEST_ORIGIN:url},stdio:'inherit',windowsHide:true});
  const bc=await new Promise(r=>bt.once('exit',r));assert.equal(bc,0,'Browser tests');
  console.log('PASS '+out.length);

@@ -1,7 +1,7 @@
 'use strict';
 // Навігація, відмальовка та диспетчер подій. Завантажується останнім.
 const moved={schedule:'staff',data:'settings'}; // addresses from before the sections were regrouped
-function page(){const h=location.hash.slice(1),v=moved[h]||h;const open=[['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['economy','economy'],['certificates','certView'],['me']].filter(([n,k])=>n==='me'?window.SalonServer?.user.card:can(k)).map(([n])=>n);if(isOwner())open.push('settings');return open.includes(v)?v:open[0]||'none'}
+function page(){const h=location.hash.slice(1),v=moved[h]||h;const open=[['calendar','bookView'],['clients','clientView'],['staff','teamView'],['services','serviceView'],['supplies','supplyView'],['economy','economy'],['certificates','certView'],['me']].filter(([n,k])=>n==='me'?window.SalonServer?.user.card:can(k)).map(([n])=>n);if(isOwner()||can('fieldEdit'))open.push('settings');return open.includes(v)?v:open[0]||'none'}
 let lastPage;
 const phone=()=>innerWidth<=640;
 // Телефон: години в графіку команди коротко («9–19»).
@@ -9,7 +9,7 @@ function shortTimes(){document.querySelectorAll('.team-week strong,.team-week .s
 // Телефон: нижня навігація з чотирьох головних розділів, решта розділів і акаунт у «Ще».
 function phoneNav(){
  const nav=$('.sidebar nav');if(!nav)return;
- const rank=['calendar','clients','staff','economy','me','services','certificates','settings'],links=[...nav.querySelectorAll('[data-nav]')].sort((a,b)=>rank.indexOf(a.dataset.nav)-rank.indexOf(b.dataset.nav));
+ const rank=['calendar','clients','staff','economy','me','services','supplies','certificates','settings'],links=[...nav.querySelectorAll('[data-nav]')].sort((a,b)=>rank.indexOf(a.dataset.nav)-rank.indexOf(b.dataset.nav));
  links.forEach((a,i)=>{a.style.setProperty('--o',i);a.classList.toggle('more-item',i>3)});
  nav.insertAdjacentHTML('beforeend','<button type="button" class="more-btn" aria-haspopup="true" aria-expanded="false" style="--o:99"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg></span>Ще</button>');
  const btn=nav.querySelector('.more-btn'),sheet=document.createElement('div');sheet.id='more';sheet.hidden=true;document.body.append(sheet);
@@ -26,7 +26,7 @@ function phoneNav(){
 }
 function render(){
  const p=page();app.dataset.page=p;if(p!==lastPage&&phone())scrollTo(0,0);lastPage=p;$('.more-btn')?.toggleAttribute('data-on',!!$('.more-item[data-nav='+p+']'));document.querySelectorAll('[data-nav]').forEach(a=>a.dataset.nav===p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
- app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+({calendar,clients,staff:staffPage,me:cabinet,services,economy,certificates,settings,none:()=>head('Немає доступу','Для вашої ролі ще не відкрито жодного розділу. Зверніться до власника.')}[p]());
+ app.innerHTML=(warning?'<div class="notice" role="alert">'+esc(warning)+'</div>':'')+(p==='calendar'||p==='me'?supplyAlerts():'')+({calendar,clients,staff:staffPage,me:cabinet,services,supplies,economy,certificates,settings,none:()=>head('Немає доступу','Для вашої ролі ще не відкрито жодного розділу. Зверніться до власника.')}[p]());
  fitCalendar();nowLine(true);markTargets();if(phone())shortTimes();
  if(p==='settings'&&window.SalonServer){window.SalonServer.mountTeam();mountTelegram()}
  if(p==='me')mountPay();

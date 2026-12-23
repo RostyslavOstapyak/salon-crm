@@ -206,8 +206,11 @@ body:has(.fab) #toast{bottom:84px}
 .matrix thead input{display:block;margin:0 auto 4px;max-width:15em}
 .matrix .matrix-group th{font-weight:700;padding-top:10px;background:none}
 .matrix-group span{position:sticky;left:6px}
-.matrix td label{display:flex;justify-content:center;align-items:center;min-height:34px;cursor:pointer}
-@media(max-width:900px){.matrix{--first:100px;--col:80px}.matrix thead input{padding-inline:5px}.matrix th,.matrix td{padding-inline:2px}.matrix thead input{font-size:13px;padding-inline:4px}.matrix thead .btn{padding-inline:4px;font-size:12px}}
+.matrix td label{display:flex;justify-content:center;align-items:center;gap:6px;min-height:34px;cursor:pointer}
+.matrix .who{display:none;overflow-wrap:anywhere}
+/* Телефон: кожне право окремим блоком з позначками ролей, які переносяться, тож прокрутки вбік немає за будь-якої кількості ролей. */
+@media(max-width:640px){.matrix,.matrix thead,.matrix tbody{display:block;min-width:0}.matrix tr{display:flex;flex-wrap:wrap;gap:0 14px;border-bottom:1px solid var(--line-soft);padding:4px 0}.matrix th,.matrix td{border:0;padding:2px 0}.matrix tr>th:first-child{position:static;flex-basis:100%}.matrix thead th:first-child{display:none}.matrix thead th{flex:1 1 130px;min-width:0}.matrix thead input{width:100%;max-width:none;min-height:44px}.matrix thead .btn{min-height:44px}.matrix .who{display:inline}.matrix td label{min-height:44px;min-width:44px;justify-content:flex-start}}
+@media(min-width:641px) and (max-width:900px){.matrix{--first:100px;--col:80px}.matrix thead input{padding-inline:5px}.matrix th,.matrix td{padding-inline:2px}.matrix thead input{font-size:13px;padding-inline:4px}.matrix thead .btn{padding-inline:4px;font-size:12px}}
 .move-bar{position:sticky;top:0;z-index:6;display:flex;gap:10px;align-items:center;justify-content:space-between}
 .appt[data-moving]{pointer-events:none;opacity:.55;outline:2px dashed var(--ink)}
 
@@ -342,3 +345,16 @@ body:has(#net:not([hidden])) .page-head{padding-right:184px}
 .unread{display:inline-block;min-width:18px;margin-left:auto;padding:0 5px;border-radius:9px;background:var(--now);color:var(--surface);font-size:11px;font-weight:750;line-height:18px;text-align:center}#journal .unread{margin-left:7px}
 #journal-list .important{margin-top:3px}
 @media(max-width:640px){.sidebar nav:has([data-nav=settings] .unread) .more-btn{position:relative}.sidebar nav:has([data-nav=settings] .unread) .more-btn::after{content:"";position:absolute;top:6px;right:28%;width:9px;height:9px;border-radius:50%;background:var(--now)}}
+.thumb{width:40px;height:40px;border-radius:8px;object-fit:cover;flex:none;vertical-align:middle;margin-right:10px}
+.card-text{display:block;color:var(--sub);font-weight:400;font-size:13px}
+.image-preview{display:flex;align-items:center;gap:10px}.image-preview:empty,.service-pics:empty{display:none}.image-preview .thumb{width:80px;height:80px}
+input[type=file]{min-height:44px;max-width:100%}
+.service-pics{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow:hidden auto}
+.svc-pick{display:flex;align-items:center;min-height:48px;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit;font:inherit;font-size:13px;text-align:left}
+.svc-pick .thumb{margin-right:8px}.svc-pick[aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.error{white-space:pre-line}
+.lane .cal-band.away{font-size:10px;writing-mode:vertical-rl;text-align:center}.lane .cal-band.away span{display:inline}
+
+.rep h3{margin:18px 0 6px}.rep .actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.rep-range{max-width:440px}.rep-chart{display:flex;align-items:flex-end;gap:1px;height:120px;border-bottom:1px solid var(--line)}.rep-chart i{flex:1;min-width:0;background:var(--accent);border-radius:2px 2px 0 0}
+.supply-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.supply-alert .actions,.supply .actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.entry.supply{flex-wrap:wrap}
+.rep [aria-expanded=true] .chev{transform:rotate(90deg)}

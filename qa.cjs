@@ -506,6 +506,142 @@ await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceSca
 records.push('All sections and dialogs: no sideways scroll, 44px touch targets and readable contrast on 390, 768 and 1366px in both themes');
 
 
+// IMP-01, CL-03 (згода й пробна відправка), PERM-TAG.
+await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='settings';render();document.querySelector('[data-act=settings-tab][data-id=data]').click()");
+const choose=(kind,text)=>evaluate("(()=>{document.querySelector('#import-kind').value="+JSON.stringify(kind)+";const i=document.querySelector('#import-file'),t=new DataTransfer();t.items.add(new File(["+JSON.stringify(text)+"],'x.csv'));i.files=t.files;i.dispatchEvent(new Event('change',{bubbles:true}))})()");
+await choose('clients','Ім\'я;Прізвище;Телефон;Коментар\r\nНова;"Клієнтка; ВІП";501112233;"з ""лапками"""\r\nАнна;;000 000 00 01;\r\nНова;;+38 050 111 22 33;\r\n123;;0502223344;\r\n');
+await poll(()=>evaluate("dlg.open&&!!document.querySelector('#import-preview p')"));
+if(!await evaluate("/Буде додано 1 клієнта.*: 2, з помилками: 1/.test(document.querySelector('#import-preview').textContent)&&S.clients.length===4"))throw Error('import preview: '+await evaluate("document.querySelector('#import-preview').textContent"));
+for(const [width,theme] of [[390,'dark'],[390,'light'],[1440,'dark']]){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"'");if(await evaluate("dlg.scrollWidth>dlg.clientWidth||document.documentElement.scrollWidth>innerWidth"))throw Error(width+'px '+theme+': import overflow')}
+await evaluate("delete document.documentElement.dataset.theme;document.querySelector('[data-act=import-apply]').click()");
+await poll(()=>evaluate("!dlg.open&&S.clients.length===5"));
+if(!await evaluate("(()=>{const c=S.clients.at(-1);return C.valid(S)&&c.name==='Нова Клієнтка; ВІП'&&c.phone==='+380501112233'&&c.note==='з \"лапками\"'&&S.clients[0].name==='Анна К.'&&S.clients[0].phone==='000 000 00 01'})()"))throw Error('imported client');
+await choose('services','Service name,Price,Duration\nСтрижка,"1 200,50",1:30\nкласичний масаж,100,60\nБез ціни,,30\n');
+await poll(()=>evaluate("dlg.open&&!!document.querySelector('#import-preview p')"));
+await evaluate("document.querySelector('[data-act=import-apply]').click()");
+await poll(()=>evaluate("!dlg.open&&S.services.length===4"));
+if(!await evaluate("(()=>{const v=S.services.at(-1);return C.valid(S)&&v.price===1200.5&&v.duration===90&&!v.staffIds.length&&C.impGuess('clients',['Phone','First name','Last name']).surname===2})()"))throw Error('imported service');
+records.push('IMP-01: CSV clients and services with column matching, preview, duplicates skipped, existing data untouched (390px and 1440px)');
+await evaluate("location.hash='clients';render();actions['edit-client']('n1');document.querySelector('dialog [name=consent]').click();document.querySelector('dialog form').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&S.clients[0].consent===today()&&C.valid(S)"));
+if(!await evaluate("!C.valid({...S,clients:[{...S.clients[0],consent:'yes'},...S.clients.slice(1)]})"))throw Error('bad consent must be rejected');
+await evaluate("(()=>{const n=clone(S);n.clients[0].phone='+380501110001';n.clients[1].phone='+380501110002';n.mailings=[{id:'m1',name:'Т',date:today(),clientIds:['n1','n2'],text:''}];save(n);actions['open-mailing']('m1');document.querySelector('[data-act=mail-try]').click()})()");
+if(!await evaluate("/Спершу/.test(document.querySelector('#mail-try').textContent)"))throw Error('empty text');
+await evaluate("document.querySelector('dialog textarea[name=text]').value='{ім’я}, привіт';document.querySelector('[data-act=mail-try]').click()");
+if(!await evaluate("/нічого не надіслано.*Отримали б: 1, без згоди пропущено: 1/.test(document.querySelector('#mail-try').textContent)&&S.mailings[0].text===''"))throw Error('dry run: '+await evaluate("document.querySelector('#mail-try').textContent"));
+records.push('CL-03: consent is kept per client; the trial send counts only consented clients and sends nothing');
+if(!await evaluate("(()=>{const d=C.defaultRoles(),p=id=>d.find(r=>r.id===id).perms;return p('admin').tagView&&!p('master').tagView&&C.permNeeds.tagView==='clientView'&&!C.validRoles(d.map(r=>r.id==='master'?{...r,perms:{...r.perms,tagView:true}}:r))})()"))throw Error('tag right defaults');
+records.push('PERM-TAG: admin sees tags by default, master does not, the right needs client access');
+await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='calendar';render()");
+
+// TEAM-01, CL-05, SVC-01.
+await evaluate("if(dlg.open)dlg.close();save(C.sample());picked=today();location.hash='staff';render()");
+const absent=await evaluate(`(async()=>{
+ const wait=()=>new Promise(r=>setTimeout(r,60)),Q=s=>document.querySelector(s),ok=(b,n)=>{if(!b)throw Error(n)};
+ const from=C.add(today(),40),until=C.add(from,2),form=()=>Q('[data-form=override]');
+ const send=async()=>{form().elements.until.value=until;const r=form().elements.reason;r.value='vacation';r.dispatchEvent(new Event('change',{bubbles:true}));ok(!form().elements.on0.checked,'vacation unchecks work');form().requestSubmit();await wait()};
+ scheduler='ma';special=from;picked=from;staffTab='sched';render();
+ const n=clone(S);n.bookings.push({...n.bookings[0],id:'vac',date:C.add(from,1),staffId:'ma',serviceId:'classic',status:'booked'});save(n);render();
+ await send();ok(!S.staff[0].reasons&&form().querySelector('.error').textContent.includes('Не збережено')&&form().querySelector('.error').textContent.includes('Вільно'),'booked day blocks the absence');
+ const m=clone(S);m.bookings=m.bookings.filter(a=>a.id!=='vac');save(m);render();
+ await send();const v=S.staff[0];
+ ok([0,1,2].every(i=>v.overrides[C.add(from,i)]===null&&v.reasons[C.add(from,i)]==='vacation')&&C.valid(S),'range is saved with the reason');
+ ok(Q('.team-week').textContent.includes('Відпустка'),'team schedule shows the reason');
+ ok(!C.valid({...S,staff:S.staff.map(x=>x.id==='ma'?{...x,reasons:{[from]:'x'}}:x)}),'unknown reason is rejected');
+ location.hash='calendar';calView='day';render();ok(Q('[data-col=ma]').textContent.includes('Відпустка'),'calendar column names the absence');
+ location.hash='staff';render();form().elements.until.value=until;Q('[data-act=clear-special]').click();await wait();
+ ok(!S.staff[0].reasons&&!Object.keys(S.staff[0].overrides).some(d=>d>=from),'weekly schedule returns for the range');
+
+ location.hash='settings';settingsTab='cards';render();
+ for(const [key,name] of [['staffFields','Розмір форми'],['serviceFields','Матеріал']]){const f=Q('[data-form=card-defs][data-id='+key+']');f.elements['new-field'].value=name;f.requestSubmit();await wait()}
+ ok(S.staffFields[0].name==='Розмір форми'&&S.serviceFields[0].name==='Матеріал','card fields are added');
+ actions['edit-staff']('ma');await wait();Q('dialog [name="field-'+S.staffFields[0].id+'"]').value='M';Q('dialog form').requestSubmit();await wait();
+ ok(S.staff[0].fields[S.staffFields[0].id]==='M','staff value is saved');
+
+ location.hash='services';render();actions['edit-service']('classic');await wait();
+ const c=document.createElement('canvas');c.width=900;c.height=600;c.getContext('2d').fillRect(100,100,500,300);
+ const dt=new DataTransfer();dt.items.add(new File([await new Promise(r=>c.toBlob(r))],'a.png',{type:'image/png'}));
+ const pick=Q('dialog [name=imageFile]');pick.files=dt.files;pick.dispatchEvent(new Event('change',{bubbles:true}));
+ for(let i=0;i<40&&!Q('dialog [name=image]').value;i++)await wait();
+ Q('dialog [name="field-'+S.serviceFields[0].id+'"]').value='олія';Q('dialog form').requestSubmit();await wait();
+ const s=S.services.find(x=>x.id==='classic');
+ ok(s.image.startsWith('data:image/jpeg;base64,')&&s.image.length<=C.imageMax&&s.fields[S.serviceFields[0].id]==='олія'&&C.valid(S),'picture is shrunk and stored');
+ ok(Q('#service-list img.thumb')&&Q('#service-list').textContent.includes('Матеріал: олія'),'service list shows the picture');
+ bookingDialog();await wait();
+ Q('.svc-pick[data-id=classic]').click();await wait();
+ ok(Q('dialog [name=serviceId]').value==='classic'&&Q('.svc-pick[data-id=classic]').getAttribute('aria-pressed')==='true','picture picks the service');
+ dlg.close();return true})()`);
+if(!absent)throw Error('TEAM-01 CL-05 SVC-01');
+records.push('TEAM-01: absence range with a reason, blocked by bookings, shown in the team schedule and calendar');
+await evaluate("location.hash='settings';settingsTab='cards';render();document.querySelector('[data-act=drop-field]').click()");
+if(!await evaluate("db.textContent.includes('заповнених значень 1')&&db.textContent.includes('Продовжити (видалити записи)')"))throw Error('field removal warning');
+await evaluate("db.querySelector('[data-act=drop-field-confirm]').click()");
+await poll(()=>evaluate("S.staffFields.length===0&&S.staff.every(x=>!x.fields)&&C.valid(S)"));
+records.push('CL-05: staff and service card fields; removal warns with a count and erases the values');
+// Картинки й причини на 390px в обох темах: без прокрутки вбік.
+await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+for(const theme of ['light','dark'])for(const js of ["location.hash='services';render()","bookingDialog()","location.hash='settings';settingsTab='cards';render()","location.hash='staff';render()"]){
+ await evaluate("document.documentElement.dataset.theme='"+theme+"';if(dlg.open)dlg.close();"+js+";0");await delay(60);
+ if(await evaluate("document.documentElement.scrollWidth>document.documentElement.clientWidth||dlg.open&&dlg.scrollWidth>dlg.clientWidth"))throw Error('390px sideways: '+js)}
+await evaluate("delete document.documentElement.dataset.theme;if(dlg.open)dlg.close();settingsTab='salon'");
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+records.push('SVC-01: service pictures are shrunk, shown in the list and booking form');
+
+// REP-01: звіт за місяць збігається з «Економікою», CSV, ширини й теми.
+await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='economy';render();actions['rep-open']()");
+if(!await evaluate("(()=>{const m=C.monthShift(today().slice(0,7),-1),d=C.monthDays(m),r=C.report(S,d[0],d.at(-1),today()),e=C.econ(S,m,today());return r.visits>0&&r.visits===e.count&&r.revenue===e.revenue&&r.staff.reduce((n,x)=>n+x.pay,0)===e.salaries&&e.staff.every(x=>!x.pay||r.staff.find(y=>y.id===x.id).pay===x.pay)&&r.days.reduce((n,x)=>n+x.revenue,0)===r.revenue&&r.newClients+r.repeatClients===4&&r.noshow===0})()"))throw Error('report must match the economy screen');
+if(!await evaluate("(()=>{const r=C.report(S,today(),today(),today()),csv=C.reportCSV({...r,services:[{name:'=1+1;\"x',count:1,sum:2.5}]});return csv.startsWith(String.fromCharCode(0xfeff))&&csv.includes(String.fromCharCode(34,39)+'=1+1;'+String.fromCharCode(34,34)+'x'+String.fromCharCode(34)+';1;2,5')&&document.querySelectorAll('.rep-chart i').length>=28&&!!document.querySelector('[data-act=rep-csv]')})()"))throw Error('report CSV or screen');
+await evaluate("actions['rep-kind']('own');const x=document.querySelector('[name=rep-from]');x.value='2000-01-01';x.dispatchEvent(new Event('change',{bubbles:true}))");
+if(!await evaluate("/не довший/.test(document.querySelector('.rep .error').textContent)"))throw Error('a too long period is refused');
+await evaluate("actions['rep-kind']('week')");
+if(await evaluate("document.querySelectorAll('.rep-chart i').length!==7"))throw Error('week report has 7 days');
+await evaluate("actions['rep-kind']('month')");
+const fits=async(name,js)=>{for(const width of [390,1366])for(const theme of ['light','dark']){await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<768});await evaluate("document.documentElement.dataset.theme='"+theme+"';if(dlg.open)dlg.close();"+js+";0");await delay(60);const bad=await evaluate('('+probe+')()');if(bad)throw Error(name+' '+width+'px '+theme+': '+bad)}await evaluate("delete document.documentElement.dataset.theme")};
+await fits('report',"location.hash='economy';render()");
+records.push('REP-01: period report matches the economy screen, escaped CSV, week/month/own period, fits 390 and 1366px in both themes');
+
+// SUP-01, SUP-02.
+await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+await evaluate("save(C.sample());location.hash='supplies';render();actions['new-supply']()");
+if(await evaluate("!!db.querySelector('[name=uses]')||C.valid({...S,supplies:[{id:'x',name:''}]})"))throw Error('usage is off by default and a supply needs a name');
+await evaluate("db.querySelector('[name=name]').value='Олія';db.querySelector('form').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&S.supplies?.length===1"));
+await evaluate("document.querySelector('[data-act=supply-flag]').click()");
+await poll(()=>evaluate("S.supplies[0].buy===true&&taskRows().join('').includes('Купити: Олія')"));
+await evaluate("actions['task-done']('sup-'+S.supplies[0].id)");
+await poll(()=>evaluate("!S.supplies[0].buy&&!taskRows().join('').includes('Купити: Олія')"));
+await evaluate("actions['task-undo']('sup-'+S.supplies[0].id)");
+await poll(()=>evaluate("S.supplies[0].buy===true"));
+await evaluate("actions['supply-flag'](S.supplies[0].id)");
+await poll(()=>evaluate("!S.supplies[0].buy"));
+await evaluate("dlg.close();location.hash='settings';render();const f=document.querySelector('[data-form=supply-settings]');f.elements.on.checked=true;f.requestSubmit()");
+await poll(()=>evaluate("S.supplyTracking===true&&S.supplyThreshold===75"));
+await evaluate("location.hash='supplies';render();actions['edit-supply'](S.supplies[0].id);db.querySelector('[name=uses]').value='4';db.querySelector('form').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&S.supplies[0].uses===4&&S.supplies[0].since===today()"));
+await evaluate("location.hash='services';render();actions['edit-service']('classic');db.querySelector('[name=supplyId]').value=S.supplies[0].id;db.querySelector('form').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&find(S.services,'classic').supplyId===S.supplies[0].id"));
+const visits=list=>evaluate("(()=>{const n=clone(S);"+JSON.stringify(list)+".forEach((status,i)=>n.bookings.push({...n.bookings.find(a=>a.serviceId==='classic'),id:'sv'+n.bookings.length,date:today(),start:540+i,status}));save(n);location.hash='calendar';render()})()");
+await visits(['done','done','cancelled','noshow','booked']);
+if(!await evaluate("supplyCount(S.supplies[0]).used===2&&!document.querySelector('.supply-alert')"))throw Error('only finished visits count');
+await visits(['done']);
+if(!await evaluate("supplyCount(S.supplies[0]).used===3&&/Перевірте наявність: Олія/.test(document.querySelector('.supply-alert').textContent)"))throw Error('75% alert');
+await fits('supply alert',"location.hash='calendar';render()");
+await fits('supplies',"location.hash='supplies';render()");
+await evaluate("actions['supply-enough'](S.supplies[0].id)");
+await poll(()=>evaluate("S.supplies[0].snooze===4&&!document.querySelector('.supply-alert')"));
+await visits(['done']);
+await evaluate("document.querySelector('[data-act=supply-buy]').click()");
+await poll(()=>evaluate("S.supplies[0].buy===true&&!document.querySelector('.supply-alert')"));
+await evaluate("location.hash='supplies';render();document.querySelector('[data-act=supply-new]').click()");
+await poll(()=>evaluate("!S.supplies[0].buy&&supplyCount(S.supplies[0]).used===0&&S.supplies[0].snooze===undefined"));
+if(!await evaluate("(()=>{const x=S.supplies[0],big={...x,uses:100000};return C.valid({...S,supplies:[big]})&&C.supplyLimit(S,big)===75000&&!C.valid({...S,supplies:[{...x,uses:0}]})&&!C.valid({...S,supplies:[{...x,uses:1e9}]})&&C.valid(JSON.parse(JSON.stringify(S)))&&C.valid({...S,supplies:[]})&&C.supplyUsed({...S,supplies:[]},x)===0})()"))throw Error('supply limits, export and removal');
+await evaluate("actions['edit-supply'](S.supplies[0].id);db.querySelector('[name=uses]').value='0';db.querySelector('form').requestSubmit()");
+await poll(()=>evaluate("!dlg.open&&S.supplies[0].uses===undefined&&!supplyDue().length"));
+await evaluate("window.confirm=()=>true;actions['del-supply'](S.supplies[0].id)");
+await poll(()=>evaluate("S.supplies.length===0&&C.valid(S)"));
+records.push('SUP-01/02: buy mark makes a task and closing it clears the mark; finished visits count, 75% alert, snooze, restock, zero and huge N, deletion');
+await evaluate("if(dlg.open)dlg.close();save(C.sample());location.hash='calendar';render()");
+
 if(exceptions.length)throw Error(exceptions.join('; '));
 console.log(records.map((r,i)=>(i+1)+'. '+r).join('\n'));
 console.log('PASS '+records.length);

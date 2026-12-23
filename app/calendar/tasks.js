@@ -21,7 +21,8 @@ function taskRows(){
   const c=find(S.clients,a.clientId),bad=ids.has(a.id);
   return taskRow(c?.name||'—',clientPhone(c),bad?'Конфлікт запису':'Не підтвердив візит',[bad&&C.reason(S,a),a.serviceName,nameOf(S.staff,a.staffId),dateLabel(a.date)+' · '+C.time(a.start)],(a.status==='booked'?b('Підтверджено','confirm-book',a.id,'tiny'+(bad?'':' primary')):'')+(bad?b('Відкрити запис','edit-book',a.id,'tiny primary'):''),bad);
  });
- return manual.concat(births,visits);
+ const buy=supplyList().filter(x=>x.buy).map(x=>taskRow('Купити: '+x.name,'','Витратники',[x.note],canSupply()?done('sup-'+x.id,true):''));
+ return manual.concat(buy,births,visits);
 }
 const callChip=()=>canTasks()?'<button type="button" class="chip-btn" data-act="call-list">Справи: <strong>'+taskRows().length+'</strong></button>':'';
 function callList(){
@@ -47,8 +48,11 @@ forms['task-todo']=(fd,next)=>{
  const text=String(fd.get('text')||'').trim(),staffId=fd.get('staffId'),due=fd.get('due');if(!text)throw Error('Напишіть, що зробити.');
  addTask(next,{kind:'todo',text,...(staffId&&{staffId}),...(due&&{due})});
 };
+// Закрита справа «Купити» означає покупку; копія потрібна, щоб «Повернути» відновило лічильник.
+const boughtBefore=new Map();
 async function setTask(id,closed){
  if(!canTasks())return;
+ if(id.startsWith('sup-'))return changeSupplies(l=>{const i=l.findIndex(x=>'sup-'+x.id===id);if(i<0)return;if(!closed){l[i]=boughtBefore.get(id)||l[i];return}boughtBefore.set(id,{...l[i]});if(l[i].uses)restock(l[i]);else delete l[i].buy});
  const n=clone(S),x=find(n.tasks??=[],id);
  if(id.startsWith('bd-'))n.tasks=closed?n.tasks.concat({id,kind:'bday',date:today(),done:today()}):n.tasks.filter(y=>y.id!==id);
  else if(!x)return;else if(closed)x.done=today();else delete x.done;

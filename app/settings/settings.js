@@ -15,6 +15,10 @@ const defKinds=[['clientTags','tag','Теги','Новий тег',30],['clientF
 function clientDefs(){
  return panel('<h2>Картка клієнта</h2><p class="sub">Ім’я й телефон є завжди. Теги та власні поля заповнюють у картці клієнта; за тегами можна фільтрувати список.</p><form data-form="client-defs">'+defKinds.map(([key,k,title,add])=>'<fieldset><legend>'+title+'</legend>'+(S[key]||[]).map(d=>'<div class="def-row">'+input(k+'-'+d.id,'text',d.name,'maxlength="40" aria-label="'+title+': назва"')+'<label class="works"><input type="checkbox" name="del-'+k+'-'+esc(d.id)+'"> Видалити</label></div>').join('')+'<div class="def-row">'+input('new-'+k,'text','','maxlength="40" placeholder="'+add+'" aria-label="'+add+'"')+'</div></fieldset>').join('')+saveButton()+'</form>');
 }
+const cardDefKinds={staffFields:['Картка співробітника','staff'],serviceFields:['Картка послуги','services']};
+function cardDefs(){
+ return Object.entries(cardDefKinds).map(([key,[title]])=>panel('<h2>'+title+': власні поля</h2><p class="sub">Додаткові поля, які заповнюють у картці. До 10.</p><form data-form="card-defs" data-id="'+key+'">'+(S[key]||[]).map(d=>'<div class="def-row">'+input('field-'+d.id,'text',d.name,'maxlength="40" aria-label="'+title+': назва поля"')+b('Видалити','drop-field',key+'|'+d.id,'danger')+'</div>').join('')+'<div class="def-row">'+input('new-field','text','','maxlength="40" placeholder="Назва нового поля" aria-label="'+title+': назва нового поля"')+'</div>'+saveButton()+'</form>')).join('');
+}
 function noShowPanel(){
  return panel('<h2>Неявки</h2><p class="sub">Позначка «Неявок» біля клієнта стає червоною, коли неявок не менше порога.</p><form data-form="noshow-limit">'+field('Поріг',input('limit','number',C.noShowLimitOf(S),'min="1" max="100" step="1" required inputmode="numeric"'))+saveButton()+'</form>');
 }
@@ -66,6 +70,7 @@ async function tgSave(clear){
 }
 function settings(){
  const server=window.SalonServer;
+ if(!isOwner())return head('Налаштування','Власні поля карток співробітників і послуг.')+cardDefs();
  const named=panel('<h2>Назва салону</h2><p class="sub">Показується на друкованих сертифікатах.</p><form data-form="salon-name">'+field('Назва',input('name','text',S.salonName||'','maxlength="80"'))+saveButton()+'</form>');
  const certTerm=isOwner()?panel('<h2>Сертифікати</h2><p class="sub">Строк дії нового сертифіката. Дату конкретного можна змінити під час створення.</p><form data-form="cert-months">'+field('Місяців',input('months','number',C.certMonthsOf(S),'min="1" max="120" step="1" required inputmode="numeric"'))+saveButton()+'</form>'):'';
  const hours=panel('<h2>Години салону</h2><p class="sub">Обмежують запис, навіть якщо зміна майстра довша. На зарплати зміна впливає з сьогодні.</p><form data-form="hours">'+hoursForm()+saveButton()+'</form>');
@@ -73,15 +78,25 @@ function settings(){
  const shiftPanel=panel('<h2>Стандартна робоча зміна</h2><p class="sub">Графік нових співробітників і норма в «Економіці»: '+hoursText(perWeek)+' на тиждень.</p><form data-form="shift"><fieldset><legend>Робочі дні</legend><div class="checklist">'+C.DAYS.map((d,i)=>'<label><input type="checkbox" name="day" value="'+i+'" '+(sh.days[i]?'checked':'')+'> '+d+'</label>').join('')+'</div></fieldset><div class="form-grid">'+field('Початок',input('from','time',C.time(sh.from),'required'))+field('Кінець',input('to','time',C.time(sh.to),'required'))+field('Перерва з',input('pauseFrom','time',sh.pause?C.time(sh.pause.from):''))+field('Перерва до',input('pauseTo','time',sh.pause?C.time(sh.pause.to):''))+'</div>'+saveButton()+'</form>');
  const backup=panel('<h2>Резервна копія</h2><p class="sub">'+(server?'Сервер автоматично зберігає попередні версії. ':'Зміни зберігаються в цьому браузері, без сервера. ')+'Експорт дає змогу перенести або відновити дані. Файл може містити телефони клієнтів.</p><div class="actions">'+b('Експорт JSON','export','','primary')+'<label class="btn" for="restore">Відновити JSON</label><input id="restore" type="file" accept=".json,application/json" hidden></div>');
  const danger=panel('<h2>'+(S.demo?'Почати з чистої бази':'Очистити робочу базу')+'</h2><p class="sub">Це видалить графіки, клієнтів, візити й послуги. За потреби спочатку зробіть експорт.</p>'+b('Очистити базу','reset','','danger'),'danger-zone');
- const tabs=[['salon','Салон',named+certTerm+hours+shiftPanel+cardPanel()],['clients','Клієнти',clientDefs()+noShowPanel()+(isOwner()?mailingRequest():'')],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),...(server&&isOwner()?[['notify','Сповіщення',telegramPanel()+monitorPanel()]]:[]),['data','Дані',backup+danger]];
+ const tabs=[['salon','Салон',named+certTerm+(isOwner()?supplyPanel():'')+hours+shiftPanel+cardPanel()],['clients','Клієнти',clientDefs()+noShowPanel()+(isOwner()?mailingRequest():'')],['cards','Картки',cardDefs()],...(server?[['team','Команда й доступ',server.teamHTML()]]:[]),...(server&&isOwner()?[['notify','Сповіщення',telegramPanel()+monitorPanel()]]:[]),['data','Дані',backup+(isOwner()?importPanel():'')+danger]];
  return head('Налаштування','Салон, '+(server?'команда й доступ, ':'')+'дані.')+'<div class="settings-tabs" role="group" aria-label="Підрозділи налаштувань">'+tabs.map(([id,title])=>'<button type="button" class="btn" data-act="settings-tab" data-id="'+id+'" aria-pressed="'+(id===settingsTab)+'">'+title+'</button>').join('')+'</div>'+tabs.map(([id,,body])=>'<div class="settings-pane" data-pane="'+id+'"'+(id===settingsTab?'':' hidden')+'>'+body+'</div>').join('');
 }
+function supplyPanel(){
+ return panel('<h2>Витратники: приблизний розхід</h2><p class="sub">Необов’язково. Ви вказуєте, на скільки візитів приблизно вистачає витратника, і яка послуга його використовує. CRM рахує завершені візити й нагадує перевірити наявність. Це орієнтир, а не точний облік.</p><form data-form="supply-settings"><label class="works"><input type="checkbox" name="on"'+(S.supplyTracking?' checked':'')+'> Рахувати приблизний розхід</label>'+field('Нагадувати, коли використано, %',input('threshold','number',C.supplyThresholdOf(S),'min="1" max="100" step="1" required inputmode="numeric"'))+saveButton()+'</form>');
+}
+forms['supply-settings']=(fd,next)=>{const n=Number(fd.get('threshold'));if(!Number.isInteger(n)||n<1||n>100)throw Error('Поріг: ціле число від 1 до 100.');next.supplyTracking=fd.has('on');next.supplyThreshold=n};
 forms['cert-months']=(fd,next)=>{const n=Number(fd.get('months'));if(!Number.isInteger(n)||n<1||n>120)throw Error('Строк: ціле число місяців від 1 до 120.');next.certMonths=n};
 forms['salon-name']=(fd,next)=>{const n=String(fd.get('name')).trim();if(n)next.salonName=n;else delete next.salonName};
 forms['hours']=(fd,next,id)=>{const was={...next};next.hours=C.DAYS.map((_,i)=>getRange(fd,i,false));Object.assign(next,C.keepSchedule(was,next,'hours',today()))};
 forms['noshow-limit']=(fd,next)=>{const n=Number(fd.get('limit'));if(!Number.isInteger(n)||n<1||n>100)throw Error('Поріг: ціле число від 1 до 100.');next.noShowLimit=n};
 forms['card-fields']=(fd,next)=>{next.cardFields=Object.keys(C.cardKeys).filter(k=>fd.getAll('cf').includes(k))};
 forms['shift']=(fd,next,id)=>{const days=C.DAYS.map((_,i)=>fd.getAll('day').includes(String(i))),from=C.min(fd.get('from')),to=C.min(fd.get('to')),pf=fd.get('pauseFrom'),pt=fd.get('pauseTo'),pause=pf||pt?{from:C.min(pf),to:C.min(pt)}:null;if(!days.some(Boolean)||!C.shiftOK(C.row(from,to,pause)))throw Error('Вкажіть робочі дні, початок раніше кінця й перерву всередині зміни.');next.shift={days,from,to,pause}};
+forms['card-defs']=(fd,next,key)=>{
+ if(!can('fieldEdit')||!Object.hasOwn(cardDefKinds,key))throw Error('Недостатньо прав.');
+ const list=(next[key]||[]).map(d=>({id:d.id,name:String(fd.get('field-'+d.id)??d.name).trim()})),added=String(fd.get('new-field')||'').trim();if(added)list.push({id:C.id(),name:added});
+ if(list.some(d=>!d.name)||new Set(list.map(d=>d.name.toLowerCase())).size!==list.length)throw Error('Назви полів мають бути заповнені й різні.');
+ if(list.length>10)throw Error('Не більше 10 полів.');next[key]=list;
+};
 forms['client-defs']=(fd,next)=>{
  let removed=false;
  for(const [key,k,title,,max] of defKinds){
@@ -96,6 +111,8 @@ forms['client-defs']=(fd,next)=>{
  for(const c of next.clients){if(c.tags)c.tags=c.tags.filter(t=>tags.has(t));if(c.fields)c.fields=Object.fromEntries(Object.entries(c.fields).filter(([k])=>fields.has(k)))}
 };
 Object.assign(actions,{
+ 'drop-field':v=>{const [key,id]=v.split('|'),def=find(S[key]||[],id),n=S[cardDefKinds[key][1]].filter(x=>x.fields?.[id]).length;openDialog('Видалити поле?','<p>Поле «'+esc(def.name)+'»: заповнених значень '+n+'. Вони зникнуть з усіх карток.</p><div class="form-actions">'+b('Скасувати','close')+b('Продовжити (видалити записи)','drop-field-confirm',v,'danger')+'</div>')},
+ 'drop-field-confirm':async v=>{const [key,id]=v.split('|'),n=clone(S);n[key]=n[key].filter(d=>d.id!==id);const next=C.pruneFields(n);if(window.SalonServer)await saveServer(next);else save(next);dlg.close();render();notify('Поле видалено.')},
  'tg-save':async()=>{await tgSave(false);notify('Налаштування сповіщень збережено.')},
  'tg-clear':async()=>{await tgSave(true);notify('Токен видалено.')},
  'tg-test':async()=>{await tgSave(false);await window.SalonServer.api('/api/telegram/test','POST');notify('Тестове повідомлення надіслано.')},

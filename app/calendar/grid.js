@@ -36,7 +36,7 @@ function grid(staff,h,all){
  let heads='',tracks='';
  for(const m of staff){
   const seg=C.segments(S,m.id,picked),off=!seg.length;
-  heads+='<div class="cal-head staff-head" data-col="'+esc(m.id)+'"><span class="dot" style="background:'+m.color+'"></span> '+esc(m.name)+(off?'<span class="sub">Не працює</span>':'')+'</div>';
+  heads+='<div class="cal-head staff-head" data-col="'+esc(m.id)+'"><span class="dot" style="background:'+m.color+'"></span> '+esc(m.name)+(off?'<span class="sub">'+(C.absenceOf(S,m.id,picked)||'Не працює')+'</span>':'')+'</div>';
   let cells='';
   const bands=laneBands(m,picked,from,to,pos);
   // На телефоні клітинка 30 хв (45px для пальця) і починається з першої вільної чверті.

@@ -78,6 +78,7 @@ await evaluate("document.querySelector('#dialog').close()");
 await setRole('Адміністратор');await delay(300);
 await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
 if(await evaluate("document.documentElement.scrollWidth>390"))throw Error('390px: roles overflow');
+if(!await evaluate("(()=>{document.querySelector('[data-act=settings-tab][data-id=team]').click();const b=document.querySelector('#role-list'),boxes=[...b.querySelectorAll('td label')];return b.querySelectorAll('thead input').length===4&&b.scrollWidth<=b.clientWidth+1&&boxes.every(l=>l.querySelector('.who').offsetParent&&l.getBoundingClientRect().right<=390&&l.getBoundingClientRect().height>=43.5)})()"))throw Error('390px: four roles must fit without sideways scroll');
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 await evaluate("document.querySelector('[data-act=settings-tab][data-id=team]').click()");
 if(await evaluate("(()=>{const b=document.querySelector('#role-list');return b.scrollWidth>b.clientWidth+1||b.clientWidth<document.querySelector('#app').clientWidth*.8})()"))throw Error('1440px: roles table must use the full width without scrolling');
@@ -142,7 +143,8 @@ await evaluate("(()=>{const f=document.querySelector('form');f.elements.name.val
 await poll(()=>evaluate("document.querySelector('h1')?.textContent==='Календар'&&typeof S!=='undefined'"));
 const menu=await evaluate("[...document.querySelectorAll('[data-nav]')].filter(a=>a.offsetParent).map(a=>a.dataset.nav).join()");
 await evaluate("location.hash='settings'");await delay(100);
-if(menu!=='me,calendar,clients,certificates'||await evaluate("document.querySelector('h1').textContent!=='Календар'||!!document.querySelector('#team')"))throw Error('Desk account sees owner sections: '+menu);
+// Адміністратор за замовчуванням керує власними полями: з налаштувань бачить лише їх.
+if(menu!=='me,calendar,clients,supplies,certificates,settings'||await evaluate("document.querySelector('h1').textContent!=='Налаштування'||!!document.querySelector('#team,#restore,[data-act=reset],[data-act=export]')||document.querySelectorAll('[data-form]:not([data-form=card-defs])').length>0"))throw Error('Desk account sees owner sections: '+menu);
 await evaluate("location.hash='me'");
 await poll(()=>evaluate("document.querySelector('h1').textContent==='Мій день'&&document.querySelectorAll('.my-day').length===7&&!!document.querySelector('#my-pay .eco-line.total')"));
 if(await evaluate("!!document.querySelector('.team-week,[data-act=dismiss-staff]')"))throw Error('cabinet shows only own data');
@@ -151,7 +153,7 @@ if(await evaluate("document.documentElement.scrollWidth>390"))throw Error('390px
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 console.log('Browser: desk account sees calendar, clients and their own cabinet with pay');
 if(exceptions.length)throw Error(exceptions.join('; '));
-const forbidden="[href='#services'],[href='#economy'],[href='#settings'],[data-nav=services],[data-nav=economy],[data-nav=settings],[data-act=new-staff],[data-act=edit-staff],[data-act=edit-day],[data-act=new-service],[data-act=server-demo],[data-act=reset],[data-act=export],[data-act=msg-request],#restore,#team,#team-form";
+const forbidden="[href='#services'],[href='#economy'],[data-nav=services],[data-nav=economy],[data-act=new-staff],[data-act=edit-staff],[data-act=edit-day],[data-act=new-service],[data-act=server-demo],[data-act=reset],[data-act=export],[data-act=msg-request],#restore,#team,#team-form";
 const clean=async where=>{const found=await evaluate("[...document.querySelectorAll("+JSON.stringify(forbidden)+")].map(x=>x.outerHTML.slice(0,80)).join()");if(found)throw Error('Desk account sees on '+where+': '+found)};
 for(const h of ['calendar','clients','staff','services','economy','settings']){await evaluate("location.hash='"+h+"'");await delay(60);await clean(h)}
 await evaluate("location.hash='calendar'");await delay(60);
@@ -160,7 +162,7 @@ await evaluate("(()=>{window.kept=window.SalonServer.user.perms;window.SalonServ
 if(!await evaluate("(()=>{const t=document.querySelector('#client-found').textContent;return t.includes('Олег')&&!t.includes('000')&&!t.includes('Новий')})()"))throw Error('without client permissions: no phones and no new client');
 await evaluate("(()=>{dlg.close();window.SalonServer.user.perms=window.kept})()");
 console.log('Browser: booking search hides phones and client creation without permission');
-await evaluate("(()=>{window.SalonServer.user.perms={clientView:true};S=C.sample();S.clientTags=[{id:'a',name:'VIP'},{id:'b',name:'Друзі'}];S.clients[0].tags=['a','b'];S.clients[1].tags=['b'];location.hash='clients';render()})()");
+await evaluate("(()=>{window.SalonServer.user.perms={clientView:true,tagView:true};S=C.sample();S.clientTags=[{id:'a',name:'VIP'},{id:'b',name:'Друзі'}];S.clients[0].tags=['a','b'];S.clients[1].tags=['b'];location.hash='clients';render()})()");
 await delay(100);
 await evaluate("for(const x of document.querySelectorAll('[name=tagPick]'))x.click()");
 if(!await evaluate("document.querySelectorAll('#client-list button').length===2"))throw Error('any tag filter');
@@ -168,6 +170,9 @@ await evaluate("(()=>{const s=document.querySelector('[name=tagMode]');s.value='
 if(!await evaluate("document.querySelectorAll('#client-list button').length===1"))throw Error('all tags filter');
 await evaluate("(()=>{tagPick.clear();tagMode='';window.SalonServer.user.perms=window.kept;location.hash='calendar';render()})()");await delay(60);
 console.log('Browser: clients filter by one or all chosen tags');
+await evaluate("(()=>{window.SalonServer.user.perms={clientView:true,clientEdit:true};S=C.sample();S.clientTags=[{id:'a',name:'VIP'}];S.clients[0].tags=['a'];location.hash='clients';render()})()");await delay(60);
+for(const open of ['null',"actions['client-card']('n1')","actions['edit-client']('n1')"]){await evaluate(open);if(await evaluate("!!document.querySelector('.tags,.tag-filter,[name=tag]')||/VIP/.test(document.body.textContent)"))throw Error('tags shown without the right: '+open)}
+await evaluate("(()=>{dlg.close();window.SalonServer.user.perms=window.kept;location.hash='calendar';render()})()");await delay(60);
 await evaluate("(()=>{S=C.empty();render()})()");await clean('empty base');
 await evaluate("bookingDialog()");await clean('booking dialog without masters');
 console.log('Browser: nothing owner-only is rendered for the desk account');

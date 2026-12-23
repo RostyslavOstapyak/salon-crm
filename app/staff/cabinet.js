@@ -17,7 +17,7 @@ function myDay(id,now){
  const free=w?gaps(w,list).map(g=>'<div class="my-gap">Вікно '+C.time(g.from)+'–'+C.time(g.to)+'</div>'):[];
  const mix=list.map(a=>({t:a.start,h:row(a)})).concat(free.length?gaps(w,list).map((g,i)=>({t:g.from,h:free[i]})):[]).sort((x,y)=>x.t-y.t).map(x=>x.h).join('');
  const top=next?'<div class="my-next"><small>Наступний запис</small><strong>'+C.time(next.start)+' · '+who(next)+'</strong></div>':'';
- return panel('<h2>Мій день · '+esc(dayShort(now))+'</h2>'+(w?'<p class="sub">Зміна '+times(w)+(w.pause?', перерва '+times(w.pause):'')+'</p>':'<p class="sub">Сьогодні вихідний.</p>')+top+(mix||empty('Записів на сьогодні немає.')));
+ return panel('<h2>Мій день · '+esc(dayShort(now))+'</h2>'+(w?'<p class="sub">Зміна '+times(w)+(w.pause?', перерва '+times(w.pause):'')+'</p>':'<p class="sub">Сьогодні '+(C.absenceOf(S,id,now).toLowerCase()||'вихідний')+'.</p>')+top+(mix||empty('Записів на сьогодні немає.')));
 }
 function cabinet(){
  const id=window.SalonServer.user.card,m=find(S.staff,id),now=today();
@@ -26,7 +26,7 @@ function cabinet(){
  const days=Array.from({length:n},(_,i)=>C.add(first,i)).map(d=>{
   const w=C.staffShift(S,id,d),exc=m&&Object.hasOwn(m.overrides||{},d);
   if(w)total+=C.shiftMinutes(w);
-  return '<div class="my-day'+(d===now?' today':'')+'"><div class="my-shift"><strong>'+esc(dayShort(d))+'</strong><span>'+(w?times(w)+(w.pause?' <small>перерва '+times(w.pause)+'</small>':''):'<small>вихідний</small>')+(exc?' <small class="tag">разово</small>':'')+'</span></div></div>';
+  return '<div class="my-day'+(d===now?' today':'')+'"><div class="my-shift"><strong>'+esc(dayShort(d))+'</strong><span>'+(w?times(w)+(w.pause?' <small>перерва '+times(w.pause)+'</small>':''):'<small>'+(C.absenceOf(S,id,d).toLowerCase()||'вихідний')+'</small>')+(exc?' <small class="tag">разово</small>':'')+'</span></div></div>';
  }).join('');
  const month='<div class="month-nav"><button type="button" class="btn" data-act="pay-prev" aria-label="Попередній місяць">‹</button><strong aria-live="polite">'+esc(monthName(payMonth))+'</strong><button type="button" class="btn" data-act="pay-next" aria-label="Наступний місяць"'+(payMonth<now.slice(0,7)?'':' disabled')+'>›</button></div>';
  const tabs=b('Тиждень','my-range','week',myRange==='week'?'primary':'')+b('Місяць','my-range','month',myRange==='month'?'primary':'');

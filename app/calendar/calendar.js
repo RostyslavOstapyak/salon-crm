@@ -84,7 +84,7 @@ function laneBands(m,d,from,to,pos){
  if(!h){band(from,to,'Салон зачинено');return out}
  band(from,h.from,'Салон зачинено');band(h.to,to,'Салон зачинено');
  const start=w?Math.max(h.from,w.from):h.to,end=w?Math.min(h.to,w.to):h.to;
- if(start>=end){band(h.from,h.to,w?'Поза зміною':'Не працює');return out}
+ if(start>=end){const away=!w&&C.absenceOf(S,m.id,d);band(h.from,h.to,w?'Поза зміною':away||'Не працює',away?' away':'');return out}
  band(h.from,start,'Поза зміною');band(end,h.to,'Поза зміною');
  if(w.pause)band(Math.max(start,w.pause.from),Math.min(end,w.pause.to),'Перерва '+C.time(w.pause.from)+'–'+C.time(w.pause.to),' pause');
  return out;

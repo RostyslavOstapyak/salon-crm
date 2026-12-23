@@ -128,7 +128,7 @@ function bookingDialog(old=null,staffId='',start=null,preset={}){
  openDialog(old?'Редагувати запис':'Новий запис',x+form('book',old?.id,
  '<div class="field full">Клієнт'+input('clientId','hidden',client)+input('clientSearch','search','','placeholder="'+(can('clientView')?'Ім’я або телефон':'Ім’я клієнта')+'" aria-label="Пошук клієнта" autocomplete="off"')+'<div id="client-found"></div></div>'+
  '<div id="new-client-fields" class="form-grid full" hidden>'+field('Ім’я',nameInput('inlineName',''))+field('Телефон',phoneInput('inlinePhone',''))+'</div>'+
- field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+field('Майстер',select('staffId',opt('',anyMaster,m)+masters().filter(x=>ownCard(x.id)&&(!x.left&&!x.hidden||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
+ field('Послуга',select('serviceId',S.services.map(x=>opt(x.id,x.name+' · '+x.duration+' хв',choice)).join('')))+'<div id="service-pics" class="full service-pics" role="group" aria-label="Послуга за картинкою"></div>'+field('Майстер',select('staffId',opt('',anyMaster,m)+masters().filter(x=>ownCard(x.id)&&(!x.left&&!x.hidden||x.id===old?.staffId)).map(x=>opt(x.id,x.name,m)).join('')))+
  field('Дата',input('date','date',d,'required'))+field('Початок',input('start','time',C.time(initial),'required'))+
  field('Статус',select('status',Object.entries(C.statuses).filter(([k])=>can('bookCancel')||k!=='cancelled'||old?.status===k).map(([k,v])=>opt(k,v,old?.status||'booked')).join('')),true)+
  '<label class="check full"><input type="checkbox" name="hasDiscount"'+(old?.discount?' checked':'')+'> Знижка</label><div id="discount-box" class="form-grid full">'+field('Знижка',input('discountValue','number',old?.discount?.value??'','min="0.01" step="0.01"'))+field('Одиниця',select('discountType',opt('sum','грн',old?.discount?.type)+opt('pct','%',old?.discount?.type)))+'</div><p id="to-pay" class="full" role="status"></p>'+
@@ -189,6 +189,7 @@ function bookingFields(f,old){
  toPay(f,old);
  clientFields(f);
  const srv=find(S.services,f.elements.serviceId.value);
+ f.querySelector('#service-pics').innerHTML=S.services.filter(x=>x.image).map(x=>'<button type="button" class="svc-pick" data-act="pick-service" data-id="'+esc(x.id)+'" aria-pressed="'+(x===srv)+'">'+thumb(x)+'<span>'+esc(x.name)+'</span></button>').join('');
  const validStaff=x=>srv?.staffIds.includes(x.id)||(old?.serviceId===srv?.id&&old?.staffId===x.id);
  const m=f.elements.staffId, prev=m.value;
  const list=[...masters()].filter(x=>ownCard(x.id)&&validStaff(x)&&(!x.left&&!x.hidden||x.id===old?.staffId)).sort(byPriority);
@@ -272,6 +273,7 @@ Object.assign(actions,{
   (v==='__new'?f.elements[f.elements.inlineName.value?'inlinePhone':'inlineName']:v?f.elements.serviceId||f.elements.reason:f.elements.clientSearch).focus();
  },
  'free-window':freeDialog,
+ 'pick-service':v=>{const x=db.querySelector('[name=serviceId]');x.value=v;x.dispatchEvent(new Event('change',{bubbles:true}));db.querySelector('.svc-pick[aria-pressed=true]')?.focus()},
  'free-book':v=>{const [date,n,m]=v.split('|'),serviceId=db.querySelector('[name=freeService]').value;bookingDialog(null,m,Number(n),{date,serviceId})},
  'form-free':()=>{const f=db.querySelector('form');f.querySelector('#form-free').innerHTML=freeButtons(f.elements.serviceId.value,f.dataset.own?f.elements.staffId.value:'',f.elements.date.value||today(),'free-pick')},
  'free-pick':v=>{

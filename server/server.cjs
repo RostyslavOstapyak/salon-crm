@@ -34,7 +34,7 @@ state.telemetry??=Monitor.defaults();
 state.telemetry.actions??=true;
 Core.tidy(state.data);
 for(const u of state.users)if(u.role==='reception')u.role='admin';
-for(const r of state.roles){r.perms.mailing??=false;r.perms.certView??=r.id==='admin';r.perms.certEdit??=r.id==='admin'}
+for(const r of state.roles){r.perms.mailing??=false;r.perms.tagView??=r.id==='admin';r.perms.certView??=r.id==='admin';r.perms.certEdit??=r.id==='admin';r.perms.fieldEdit??=r.id==='admin';r.perms.supplyView??=r.id==='admin'||r.id==='master';r.perms.supplyEdit??=r.perms.supplyView&&(r.id==='admin'||r.id==='master')}
 if(!Core.validRoles(state.roles))throw Error('База пошкоджена. Не перезаписую; відновіть з копії.');
 if(!fs.existsSync(file))atomic(file,JSON.stringify(state));
 let setupCode=!state.users.length?(fs.existsSync(setupFile)?fs.readFileSync(setupFile,'utf8').trim():crypto.randomBytes(18).toString('hex')):'';
@@ -56,18 +56,21 @@ function changes(prev,next){
   if(o&&o.status!=='cancelled'&&x.status==='cancelled')return add('bookings','Скасовано запис: '+who+', '+when(x)+', '+master(x),true);
   add('bookings',v+' запис: '+who+', '+when(x)+', '+master(x)+(o&&o.status!==x.status?' ('+Core.statuses[x.status]+')':''),v==='Видалено');
  });
- diff('staff',(v,x,o)=>{const plain=({week,weekHistory,overrides,...m})=>m;
+ diff('staff',(v,x,o)=>{const plain=({week,weekHistory,overrides,reasons,...m})=>m;
   if(!o||!same(plain(o),plain(x)))add('staff',(x.left&&!o?.left?'Звільнено':v)+' працівника: '+x.name+(o&&o.login!==x.login?' (доступ: '+(x.login||'немає')+')':''));
-  if(o&&!same([o.week,o.overrides],[x.week,x.overrides]))add('schedule','Змінено графік: '+x.name,true)});
+  if(o&&!same([o.week,o.overrides,o.reasons],[x.week,x.overrides,x.reasons]))add('schedule','Змінено графік: '+x.name,true)});
  diff('mailings',(v,x)=>add('mailings',v+' розсилку: '+x.name));
  diff('certificates',(v,x,o)=>add('certificates',v+' сертифікат: '+x.code+(x.uses?.length>(o?.uses?.length||0)?' (списання)':'')+(x.paid&&!o?.paid?' (оплачено)':'')+(x.cancelled&&!o?.cancelled?' (скасовано'+(x.cancelled.refund?', гроші повернуто':'')+')':''),v==='Видалено'||Boolean(x.cancelled&&!o?.cancelled)));
  diff('tasks',(v,x)=>add('bookings',v+' справу'));
  diff('services',(v,x)=>add('services',v+' послугу: '+x.name));
+ diff('supplies',(v,x,o)=>add('supplies',v+' витратник: '+x.name+(x.buy&&!o?.buy?' (треба купити)':''),v==='Видалено'));
+ if(prev.supplyTracking!==next.supplyTracking||prev.supplyThreshold!==next.supplyThreshold)add('supplies','Змінено налаштування витратників');
  diff('expenses',(v,x)=>add('expenses',v+' витрату: '+x.category+', '+x.amount+' ('+x.date+')'));
  if(!same(prev.payouts,next.payouts))add('expenses','Змінено позначки «Віддано» за зарплату');
  if(!same(prev.hours,next.hours))add('schedule','Змінено години салону',true);
  if(!same(prev.shift,next.shift))add('schedule','Змінено стандартну зміну',true);
  if(!same([prev.clientTags,prev.clientFields],[next.clientTags,next.clientFields]))add('clients','Змінено теги та поля клієнтів');
+ if(!same([prev.staffFields,prev.serviceFields],[next.staffFields,next.serviceFields]))add('staff','Змінено поля карток співробітників і послуг');
  if(prev.noShowLimit!==next.noShowLimit)add('clients','Змінено поріг неявок');
  if(!same(prev.cardFields,next.cardFields))add('bookings','Змінено вміст картки запису в календарі');
  return out;
@@ -200,24 +203,30 @@ function visible(data,who){
  if(who.role==='owner')return data;
  const p=permsOf(who),mine=cardOf(data,who);
  const bookings=p.economy||p.bookView&&!p.bookOwn?data.bookings:p.bookView?data.bookings.filter(a=>a.staffId===mine):[];
- const everyone=p.economy||p.teamView||p.serviceEdit||p.bookView&&!p.bookOwn;
+ const everyone=p.economy||p.fieldEdit||p.teamView||p.serviceEdit||p.bookView&&!p.bookOwn;
  // Contacts are for those who see the team; everyone keeps their own.
- const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent;delete v.payHistory}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram;delete v.tgChat;delete v.birthday}return v});
+ const staff=(everyone?data.staff:data.staff.filter(m=>m.id===mine)).map(m=>{const v={...m};if(!p.economy){delete v.rate;delete v.percent;delete v.payHistory}if(!p.teamView&&m.id!==mine){delete v.phone;delete v.telegram;delete v.tgChat;delete v.birthday}if(!p.teamView&&!p.fieldEdit&&m.id!==mine)delete v.fields;return v});
  const ids=new Set(staff.map(m=>m.id)),used=new Set([...bookings,...(seesTasks(p)&&data.tasks||[])].map(a=>a.clientId));
  // Without client access only the names behind visible bookings are sent; phones are masked.
  const clients=p.clientView?data.clients:data.clients.map(masked).filter(c=>used.has(c.id));
  const {expenses,payouts,...rest}=data;
  if(!p.clientView){delete rest.clientTags;delete rest.clientFields}
  if(!p.mailing)delete rest.mailings;
+ if(!p.tagView)delete rest.clientTags;
  if(!seesTasks(p))delete rest.tasks;
  // The economy screen counts certificate payments: without the certificate right, codes and names are masked.
  if(!p.certView){if(p.economy&&rest.certificates)rest.certificates=rest.certificates.map(({name,note,service,...c},i)=>({...c,code:'HID-'+i.toString(36).toUpperCase().padStart(4,'0'),...(c.kind==='service'?{service:'—'}:{})}));else delete rest.certificates}
- return {...rest,staff,clients,bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{}),...(p.economy&&payouts?{payouts}:{})};
+ if(!p.supplyView)delete rest.supplies;
+ // Without the whole calendar a role cannot count visits itself.
+ else if(data.supplyTracking&&!(p.economy||p.bookView&&!p.bookOwn))rest.supplyUsed=Object.fromEntries((data.supplies||[]).map(x=>[x.id,{since:x.since,base:x.base||0,used:Core.supplyUsed(data,x),today:Core.supplyVisits(data,x.id,Core.dateKey(),Core.dateKey())}]));
+ return {...rest,staff,clients:p.tagView?clients:clients.map(({tags,...c})=>c),bookings,services:data.services.map(x=>({...x,staffIds:x.staffIds.filter(i=>ids.has(i))})),...(p.economy&&expenses?{expenses}:{}),...(p.economy&&payouts?{payouts}:{})};
 }
 // A non-owner's save is applied change by change on top of the stored data, so hidden records and values survive.
 function merge(data,who,sent){
+ // New card field definitions are applied first: values of removed fields go from every record, seen or not.
+ if(!same([data.staffFields,data.serviceFields],[sent.staffFields,sent.serviceFields])){if(!permsOf(who).fieldEdit)fail(403,'Ваша роль не дозволяє цю зміну.');data=Core.pruneFields({...data,staffFields:sent.staffFields,serviceFields:sent.serviceFields})}
  const p=permsOf(who),seen=visible(data,who),mine=cardOf(data,who),deny=()=>fail(403,'Ваша роль не дозволяє цю зміну.');
- if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields','noShowLimit','certMonths','certDesign'].every(k=>same(seen[k],sent[k])))deny();
+ if(!['hours','hoursHistory','shift','demo','version','clientTags','clientFields','cardFields','noShowLimit','certMonths','certDesign','supplyTracking','supplyThreshold'].every(k=>same(seen[k],sent[k])))deny();
  const apply=(key,change,unchanged=()=>false)=>{
   const list=sent[key];if(!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'))deny();
   const view=new Map(seen[key].map(x=>[x.id,x])),next=new Map(data[key].map(x=>[x.id,x])),got=new Set(list.map(x=>x.id));
@@ -228,7 +237,8 @@ function merge(data,who,sent){
  // A browser may still hold a masked client whose booking has just moved to another one.
  const stale=x=>!p.clientView&&data.clients.some((c,i)=>same(masked(c,i),x));
  // Archiving and restoring are the owner's: the flag must stay as stored.
- const clients=apply('clients',(x,v,old)=>p.clientEdit&&x.archived===old?.archived?x:deny(),stale);
+ // Without the tag right the browser never gets tags: it may not send any, and the stored ones stay.
+ const clients=apply('clients',(x,v,old)=>{if(!p.clientEdit||x.archived!==old?.archived||!p.tagView&&x.tags!==undefined)deny();return !p.tagView&&old?.tags?{...x,tags:old.tags}:x},stale);
  const bookings=apply('bookings',(x,v)=>{
   if(p.bookOwn&&(!mine||x.staffId!==mine||v&&v.staffId!==mine))deny();
   const cancel=x.status==='cancelled'&&v?.status!=='cancelled';
@@ -265,6 +275,7 @@ function merge(data,who,sent){
   next.certificates=sent.certificates;
  }
  if((!same(data.certificates,next.certificates)||!same(data.bookings,next.bookings))&&Core.valid(next)&&!Core.certMatch(next))fail(422,'Списання сертифіката не збігається із записом.');
+ if(!same(seen.supplies,sent.supplies)){if(!p.supplyEdit)deny();next.supplies=sent.supplies}
  if(!same(seen.payouts,sent.payouts)){if(!p.economy)deny();next.payouts=sent.payouts}
  return next;
 }
@@ -284,7 +295,7 @@ function checkCalendar(next,prev){
 async function route(req,res){
  const started=performance.now();
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
- res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+ res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
  if(tls)res.setHeader('Strict-Transport-Security','max-age=31536000');
  try{
   if(!allowedHost.has(String(req.headers.host||'').toLowerCase()))fail(421,'Адреса сервера не збігається.');
@@ -348,6 +359,13 @@ async function route(req,res){
    if(!mine)fail(404,'До акаунта не прив’язана картка працівника.');
    return respond(res,200,{pay:Core.econ(state.data,month).staff.find(x=>x.id===mine)||null});
   }
+  // The CSV is built from the stored data, so it needs the economy right itself.
+  if(method==='GET'&&p==='/api/report'){
+   if(!permsOf(who).economy)fail(403,'Ваша роль не бачить економіку.');
+   const from=u.searchParams.get('from'),to=u.searchParams.get('to');
+   if(!Core.dateOK(from)||!Core.dateOK(to)||from>to)fail(422,'Некоректний період.');
+   return respond(res,200,{csv:Core.reportCSV(Core.report(state.data,from,to))});
+  }
   if(method==='PUT'&&p==='/api/data'){
    const b=await body(req,64e6);
    let person;
@@ -355,6 +373,7 @@ async function route(req,res){
     if(who.role!=='owner')fail(403,'Доступно лише власнику.');
     person=await newAccount(b.account?.name,b.account?.password,b.account?.role);
    }
+   if(b.import!==undefined&&who.role!=='owner')fail(403,'Імпорт доступний лише власнику.');
    if(!userFor(req))fail(401,'Потрібно увійти.');
    if(b.rev!==state.rev)fail(409,'Інший працівник уже змінив дані. Оновлено базу; перевірте та збережіть ще раз.');
    if(!b.data||typeof b.data!=='object')fail(422,'Некоректні дані календаря.');
