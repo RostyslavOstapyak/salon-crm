@@ -30,21 +30,29 @@ function choice(data,serviceId,staffId){
  if(staffId){master=(service?C.onlineMasters(data,service):C.onlineServices(data).flatMap(v=>C.onlineMasters(data,v))).find(m=>m.id===staffId);if(!master)fail(422,'Цей майстер недоступний.','staffId')}
  return {service,master};
 }
+// Той самий порядок, що й у формі запису CRM.
+const byPriority=(data,service)=>C.onlineMasters(data,service).sort((a,b)=>(a.priority||100)-(b.priority||100));
 function slots(data,serviceId,staffId,date){
  open(data);
  const {service,master}=choice(data,serviceId,staffId);
- if(!service||!master||!C.dateOK(date))fail(422,'Виберіть послугу, майстра й дату.');
- const times=C.onlineSlots(data,master.id,date,service.duration).map(C.time);
- return {times,nearest:times.length?[]:C.onlineNearest(data,service.id,master.id,date).map(x=>({date:x.date,time:C.time(x.start)}))};
+ if(!service||!C.dateOK(date))fail(422,'Виберіть послугу й дату.');
+ // Без майстра — об’єднання вільних годин усіх, хто робить послугу.
+ const ids=(master?[master]:byPriority(data,service)).map(m=>m.id);
+ const times=[...new Set(ids.flatMap(id=>C.onlineSlots(data,id,date,service.duration)))].sort((a,b)=>a-b).map(C.time);
+ return {times,nearest:times.length?[]:C.onlineNearest(data,service.id,ids,date).map(x=>({date:x.date,time:C.time(x.start)}))};
 }
 const text=(v,max,field,label)=>{if(v===undefined||v==='')return '';if(typeof v!=='string'||v.trim().length>max)fail(422,label+': не більше '+max+' символів.',field);return v.trim()};
 // Повертає {kind} і, якщо базу треба змінити, {data,note}. Повтор із тим самим key нічого не додає.
 function submit(data,b){
  open(data);
- const full=b.serviceId&&b.staffId&&b.date&&b.time,kind=full?'booking':'request';
+ const full=b.serviceId&&b.date&&b.time,kind=full?'booking':'request';
  if(b.website)return {kind};
  if(typeof b.key!=='string'||!/^[a-f0-9]{32}$/.test(b.key))fail(400,'Оновіть сторінку й спробуйте ще раз.');
- if(data.bookings.some(a=>a.id==='on-'+b.key)||(data.tasks||[]).some(x=>x.id==='rq-'+b.key))return {kind};
+ // Ім’я призначеного майстра повертається, лише коли клієнт його не обирав.
+ const reply=id=>b.staffId||!id?{kind}:{kind,master:data.staff.find(m=>m.id===id)?.name};
+ const made=data.bookings.find(a=>a.id==='on-'+b.key);
+ if(made)return reply(made.staffId);
+ if((data.tasks||[]).some(x=>x.id==='rq-'+b.key))return {kind};
  const name=text(b.name,60,'name','Ім’я');if(!name||C.nameProblem(name))fail(422,'Вкажіть ім’я (хоча б одна літера).','name');
  const phone=C.tel(text(b.phone,40,'phone','Телефон')),digits=C.phone(phone);
  if(!/^\+?[\d\s().-]+$/.test(phone)||digits.length<10||digits.length>15)fail(422,'Вкажіть номер телефону повністю, наприклад 067 123 45 67.','phone');
@@ -53,14 +61,15 @@ function submit(data,b){
  if(b.date&&!(C.dateOK(b.date)&&b.date>=bounds.first&&b.date<=bounds.last))fail(422,'На цю дату онлайн записатися не можна.','date');
  if(b.part&&!Object.hasOwn(C.dayParts,b.part))fail(422,'Оберіть частину дня зі списку.','part');
  const next=structuredClone(data),today=C.dateKey(),client=next.clients.find(c=>C.phone(c.phone)===digits);
- let note;
+ let note,assigned;
  if(full){
   const start=C.min(b.time);
-  if(!C.onlineSlots(data,master.id,b.date,service.duration).includes(start))fail(409,'Цей час щойно зайняли. Виберіть інший.','time');
+  assigned=(master?[master]:byPriority(data,service)).find(m=>C.onlineSlots(data,m.id,b.date,service.duration).includes(start));
+  if(!assigned)fail(409,'Цей час щойно зайняли. Виберіть інший.','time');
   if(client&&next.bookings.filter(a=>a.online&&a.clientId===client.id&&C.active(a)&&a.date>=today).length>=2)fail(422,callUs);
   const clientId=client?.id||C.id();if(!client)next.clients.push({id:clientId,name,phone});
-  next.bookings.push({id:'on-'+b.key,clientId,staffId:master.id,serviceId:service.id,date:b.date,start,status:'booked',duration:service.duration,serviceName:service.name,price:service.price,online:true,...(comment?{note:comment}:{}),...(client&&client.name.trim().toLowerCase()!==name.toLowerCase()?{onlineName:name}:{})});
-  note='Онлайн: запис '+name+', '+b.date.slice(8)+'.'+b.date.slice(5,7)+' о '+C.time(start)+', майстер '+master.name;
+  next.bookings.push({id:'on-'+b.key,clientId,staffId:assigned.id,serviceId:service.id,date:b.date,start,status:'booked',duration:service.duration,serviceName:service.name,price:service.price,online:true,...(comment?{note:comment}:{}),...(client&&client.name.trim().toLowerCase()!==name.toLowerCase()?{onlineName:name}:{})});
+  note='Онлайн: запис '+name+', '+b.date.slice(8)+'.'+b.date.slice(5,7)+' о '+C.time(start)+', майстер '+assigned.name;
  }else{
   const waiting=(next.tasks||[]).filter(x=>x.kind==='request'&&!x.done);
   if(waiting.length>=100||waiting.filter(x=>C.phone(x.phone)===digits).length>=2)fail(422,callUs);
@@ -68,6 +77,6 @@ function submit(data,b){
   note='Онлайн: заявка від '+name;
  }
  if(!C.valid(next))fail(422,'Не вдалося прийняти звернення. Зателефонуйте в салон.');
- return {kind,data:next,note};
+ return {...reply(assigned?.id),data:next,note};
 }
 module.exports={read,attempt,allowSend,catalog,slots,submit};

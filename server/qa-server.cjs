@@ -65,6 +65,17 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert.deepEqual(await send(200,{name:'Інше Ім’я',phone:old.phone,...pick(later.at(-1))}),{ok:true,kind:'booking'});
   v=await data(owner);a=v.data.bookings.at(-1);assert(v.data.clients.length===count&&a.clientId===old.id&&a.onlineName==='Інше Ім’я'&&v.data.clients.find(c=>c.id===old.id).name===old.name);
   pass('Online booking: off by default, allowlisted catalog, server takes price and status, one slot goes to one client');
+  {const base=json((await data(owner)).data),two=base.services.find(s=>s.id===srv.id).staffIds.slice(0,2);assert.equal(two.length,2);
+   await own(x=>{x.services.find(s=>s.id===srv.id).staffIds=two;x.staff.find(m=>m.id===two[0]).priority=2;x.staff.find(m=>m.id===two[1]).priority=1});
+   const now=(await data(owner)).data,union=(await check('/api/book/slots?service='+srv.id+'&date='+date,200))[0].times;
+   assert.deepEqual(union,[...new Set(two.flatMap(m=>C.onlineSlots(now,m,date,srv.duration)))].sort((a,b)=>a-b).map(C.time));
+   const both=union.find(t=>two.every(m=>C.onlineSlots(now,m,date,srv.duration).map(C.time).includes(t))),any={serviceId:srv.id,date,time:both},name=id=>now.staff.find(m=>m.id===id).name,k1=key();
+   assert.deepEqual(await send(200,{key:k1,name:'Перший',phone:'0677770001',...any}),{ok:true,kind:'booking',master:name(two[1])},'priority decides');
+   assert.equal((await send(200,{key:k1,name:'Перший',phone:'0677770001',...any})).master,name(two[1]));
+   assert.equal((await send(200,{name:'Другий',phone:'0677770002',...any})).master,name(two[0]));
+   assert.equal((await send(409,{name:'Третій',phone:'0677770003',...any})).field,'time');
+   await replace(base)}
+  pass('Online booking with any master: union of free times, assigned by priority, 409 when all are busy');
 
   assert.deepEqual(await send(200,{name:'<img src=x onerror=alert(1)>',phone:'0674440000',part:'evening',comment:'після роботи'}),{ok:true,kind:'request'});
   v=await data(owner);let ask=v.data.tasks[0];assert(ask.kind==='request'&&ask.part==='evening'&&ask.phone==='+380674440000'&&v.data.clients.length===count&&v.data.bookings.length===3);
@@ -88,7 +99,7 @@ async function port(){const s=net.createServer();await new Promise(r=>s.listen(0
   assert.equal((await data(owner)).data.tasks[0].phone,'+380674440000','a role without client access keeps the stored phone');
   await check('/api/roles',200,{method:'PUT',cookie:owner,data:{roles}});await check('/api/team/disable',200,post({name:'onlineqa'},owner));
   const [{audit}]=await check('/api/audit',200,{cookie:owner});
-  const web=audit.filter(e=>e.by==='Онлайн');assert(web.length===5&&!JSON.stringify(web).includes('674440000')&&!web.some(e=>(e.items||[]).some(i=>i.important)));
+  const web=audit.filter(e=>e.by==='Онлайн');assert(web.length===7&&!JSON.stringify(web).includes('674440000')&&!web.some(e=>(e.items||[]).some(i=>i.important)));
   const files=fs.readdirSync(path.join(dir,'backups'));assert.equal(files.filter(f=>f.startsWith('online-')).length,1,'one online snapshot an hour');
   const Tg=require('./telegram.cjs'),told=Tg.events({...seed,tasks:[]},(await data(owner)).data).filter(e=>e.kind==='request');
   assert(told.length===1&&!/674440000/.test(told[0].text));

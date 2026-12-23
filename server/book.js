@@ -16,7 +16,7 @@ async function api(url,body){
 }
 const service=()=>catalog.services.find(v=>v.id===pick.service);
 const master=()=>catalog.staff.find(m=>m.id===pick.staff);
-const isBooking=()=>Boolean(service()&&master()&&$('date').value&&pick.time);
+const isBooking=()=>Boolean(service()&&$('date').value&&pick.time);
 
 function pressable(cls,on,click,...kids){const b=el('button',{type:'button',className:cls},...kids);b.setAttribute('aria-pressed',on);b.addEventListener('click',click);return b}
 // Після перемальовування фокус лишається на тій самій кнопці: форма проходиться з клавіатури.
@@ -51,13 +51,13 @@ function drawDays(){
 }
 function setDate(d){$('date').value=d;pick.time='';$('err-date').textContent='';drawDays();drawTimes()}
 function setTime(time){pick.time=pick.time===time?'':time;for(const b of $('times').querySelectorAll('[data-time]'))b.setAttribute('aria-pressed',b.dataset.time===pick.time);$('err-time').textContent='';summary()}
-// Час показується, коли відомі послуга, майстер і дата; інакше клієнт обирає частину дня.
+// Час показується, коли відомі послуга й дата; без послуги клієнт обирає частину дня.
 async function drawTimes(){
  const turn=++asked,date=$('date').value,hint=$('when-hint'),box=$('times');
  $('err-time').textContent='';
- if(!service()||!master()){
+ if(!service()){
   pick.time='';
-  hint.textContent=service()||master()?'Виберіть '+(service()?'конкретного майстра':'послугу')+', щоб побачити вільний час. Або вкажіть, коли зручно.':'Коли вам зручно?';
+  hint.textContent='Виберіть послугу, щоб побачити вільний час. Або вкажіть, коли зручно.';
   fill(box,Object.entries(parts).map(([v,t])=>pressable('chip',v===pick.part,()=>{pick.part=v;drawTimes()},t)));
   return summary();
  }
@@ -81,10 +81,10 @@ async function drawTimes(){
  summary();
 }
 function summary(){
- const s=service(),date=$('date').value,rows=[['Послуга',s?.name],['Майстер',master()?.name],['Дата',date&&showDate(date)],['Час',pick.time||!(s&&master())&&pick.part&&parts[pick.part].toLowerCase()],['Ціна',s?.price!==undefined&&s.price.toLocaleString('uk-UA')+' грн']];
+ const s=service(),date=$('date').value,rows=[['Послуга',s?.name],['Майстер',master()?.name||isBooking()&&'будь-який вільний'],['Дата',date&&showDate(date)],['Час',pick.time||!s&&pick.part&&parts[pick.part].toLowerCase()],['Ціна',s?.price!==undefined&&s.price.toLocaleString('uk-UA')+' грн']];
  $('summary').replaceChildren(...rows.filter(r=>r[1]).flatMap(([t,v])=>[el('dt',{textContent:t}),el('dd',{textContent:v})]));
  $('send').textContent=isBooking()?'Записатися':'Залишити заявку';
- const missing=[!s&&'послугу',!master()&&'майстра',!date&&'дату',!pick.time&&'час'].filter(Boolean);
+ const missing=[!s&&'послугу',!date&&'дату',!pick.time&&'час'].filter(Boolean);
  $('why').textContent=missing.length?'Щоб записатися одразу, виберіть '+missing.join(', ')+'. Без цього салон зв’яжеться з вами й підбере час.':'';
 }
 function fieldError(field,text){
@@ -104,11 +104,11 @@ form.addEventListener('submit',async e=>{
  if(!/\p{L}/u.test(name))return fieldError('name','Вкажіть ім’я.');
  if(!/^\+?[\d\s().-]+$/.test(phone)||digits<10||digits>15)return fieldError('phone','Вкажіть номер повністю, наприклад 067 123 45 67.');
  const date=$('date').value,full=isBooking();
- const body={key,name,phone,serviceId:pick.service,staffId:pick.staff,date,time:full?pick.time:'',part:full?'':pick.part,comment:$('comment').value,website:$('website').value};
- const text=full?'Ви записані на '+showDate(date)+' о '+pick.time+': '+service().name+', майстер '+master().name+'. Щоб змінити чи скасувати, зателефонуйте в салон.':'Ваша заявка: '+[service()?.name||'послугу порадить салон',master()&&'майстер '+master().name,date&&showDate(date),pick.part&&parts[pick.part].toLowerCase()].filter(Boolean).join(', ')+'. Салон зв’яжеться з вами.';
+ const body={key,name,phone,serviceId:pick.service,staffId:pick.staff,date,time:full?pick.time:'',part:service()?'':pick.part,comment:$('comment').value,website:$('website').value};
+ const text=full?'Ви записані на '+showDate(date)+' о '+pick.time+': '+service().name+(master()?', майстер '+master().name:'')+'. Щоб змінити чи скасувати, зателефонуйте в салон.':'Ваша заявка: '+[service()?.name||'послугу порадить салон',master()&&'майстер '+master().name,date&&showDate(date),!service()&&pick.part&&parts[pick.part].toLowerCase()].filter(Boolean).join(', ')+'. Салон зв’яжеться з вами.';
  $('send').disabled=true;
  try{
-  const r=await api('/api/book',body),done={kind:r.kind,text};
+  const r=await api('/api/book',body),done={kind:r.kind,text:r.master?text+' Ваш майстер: '+r.master+'.':text};
   sessionStorage.setItem(store,JSON.stringify(done));showDone(done);$('done').focus();
  }catch(err){
   if(err.status===409){pick.time='';await drawTimes();fieldError('time',err.message)}

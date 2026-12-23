@@ -105,7 +105,7 @@ const onlineServices=(s,now=new Date())=>s.services.filter(v=>!v.noOnline&&onlin
 // Перша й остання доступні дати та хвилини першої: рахується за годинником сервера.
 const onlineBounds=(s,now=new Date())=>{const o=onlineOf(s),from=new Date(now.getTime()+o.lead*3600000);return {first:dateKey(from),after:from.getHours()*60+from.getMinutes()+(from.getSeconds()?1:0),last:add(dateKey(now),o.days)}};
 const onlineSlots=(s,staffId,date,length,now=new Date())=>{const b=onlineBounds(s,now);return date<b.first||date>b.last?[]:free(s,staffId,date,length).filter(n=>date>b.first||n>=b.after)};
-const onlineNearest=(s,serviceId,staffId,date,now=new Date())=>{const b=onlineBounds(s,now),start=date>b.first?date:b.first;return nearestFree(s,serviceId,[staffId],start,start===b.first?b.after:0).filter(x=>x.date<=b.last)};
+const onlineNearest=(s,serviceId,ids,date,now=new Date())=>{const b=onlineBounds(s,now),start=date>b.first?date:b.first;return nearestFree(s,serviceId,ids,start,start===b.first?b.after:0).filter(x=>x.date<=b.last)};
 const dayParts={morning:'зранку',day:'вдень',evening:'увечері'};
 // Неузгоджені: не вміщаються в графік або накладаються на інший запис майстра.
 const impacted=(s,now=dateKey())=>s.bookings.filter(a=>active(a)&&a.date>=now&&slotProblem(s,a));

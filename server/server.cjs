@@ -353,7 +353,7 @@ async function route(req,res){
    const b=await body(req,16384),sent=Online.allowSend(ip),r=Online.submit(state.data,b);
    sent();
    if(r.data){const before=state.data;commit({...state,rev:state.rev+1,data:r.data},guest,'online-booking',[{type:'bookings',text:r.note}]);Telegram.notify(state.telegram,before,r.data)}
-   return respond(res,200,{ok:true,kind:r.kind});
+   return respond(res,200,{ok:true,kind:r.kind,master:r.master});
   }
   if(method==='POST'&&(p==='/api/login'||p==='/api/setup')){
    const b=await body(req,16384);const name=username(b.name),passed=attempt(name);
