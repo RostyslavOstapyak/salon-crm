@@ -42,7 +42,7 @@ for(let i=1;i<20&&!found;i++){
 }
 if(!found)throw Error('no free times on the public page');
 await evaluate("document.querySelector('#times [data-time]').click()");
-if(!await evaluate("document.querySelector('#send').textContent==='Записатися'&&document.documentElement.scrollWidth<=390&&[...document.querySelectorAll('#form button,#form input:not([name=website])')].every(x=>x.getBoundingClientRect().height>=44)"))throw Error('390px: public booking page');
+if(!await evaluate("document.querySelector('#send').textContent==='Записатися'&&document.documentElement.scrollWidth<=390&&[...document.querySelectorAll('#form button,#form input:not([name=website]),#form summary')].filter(x=>x.getClientRects().length).every(x=>x.getBoundingClientRect().height>=44)"))throw Error('390px: public booking page');
 await evaluate(fillContacts('Онлайн Гість'));
 await poll(()=>evaluate("!document.querySelector('#done').hidden&&document.querySelector('#done-title').textContent==='Ви записані'"));
 await evaluate("document.querySelector('#again').click()");await delay(300);

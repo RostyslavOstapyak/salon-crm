@@ -46,6 +46,8 @@ function drawDays(){
   list.push(pressable('chip day',d===date,()=>setDate(d===$('date').value?'':d),el('small',{textContent:at.toLocaleDateString('uk-UA',{weekday:'short'})}),el('span',{textContent:at.toLocaleDateString('uk-UA',{day:'numeric',month:'short'})})));
  }
  fill($('days'),list);
+ // Дата поза двома тижнями не має кнопки: поле лишається відкритим.
+ if(date&&!$('days').querySelector('[aria-pressed=true]'))$('other').open=true;
 }
 function setDate(d){$('date').value=d;pick.time='';$('err-date').textContent='';drawDays();drawTimes()}
 function setTime(time){pick.time=pick.time===time?'':time;for(const b of $('times').querySelectorAll('[data-time]'))b.setAttribute('aria-pressed',b.dataset.time===pick.time);$('err-time').textContent='';summary()}
@@ -55,7 +57,7 @@ async function drawTimes(){
  $('err-time').textContent='';
  if(!service()||!master()){
   pick.time='';
-  hint.textContent=service()||master()?'Виберіть '+(service()?'майстра':'послугу')+', щоб побачити вільний час. Або вкажіть, коли зручно.':'Коли вам зручно?';
+  hint.textContent=service()||master()?'Виберіть '+(service()?'конкретного майстра':'послугу')+', щоб побачити вільний час. Або вкажіть, коли зручно.':'Коли вам зручно?';
   fill(box,Object.entries(parts).map(([v,t])=>pressable('chip',v===pick.part,()=>{pick.part=v;drawTimes()},t)));
   return summary();
  }
@@ -103,7 +105,7 @@ form.addEventListener('submit',async e=>{
  if(!/^\+?[\d\s().-]+$/.test(phone)||digits<10||digits>15)return fieldError('phone','Вкажіть номер повністю, наприклад 067 123 45 67.');
  const date=$('date').value,full=isBooking();
  const body={key,name,phone,serviceId:pick.service,staffId:pick.staff,date,time:full?pick.time:'',part:full?'':pick.part,comment:$('comment').value,website:$('website').value};
- const text=full?'Ви записані на '+showDate(date)+' о '+pick.time+': '+service().name+', майстер '+master().name+'. Щоб змінити чи скасувати, зателефонуйте в салон.':'Салон зв’яжеться з вами.';
+ const text=full?'Ви записані на '+showDate(date)+' о '+pick.time+': '+service().name+', майстер '+master().name+'. Щоб змінити чи скасувати, зателефонуйте в салон.':'Ваша заявка: '+[service()?.name||'послугу порадить салон',master()&&'майстер '+master().name,date&&showDate(date),pick.part&&parts[pick.part].toLowerCase()].filter(Boolean).join(', ')+'. Салон зв’яжеться з вами.';
  $('send').disabled=true;
  try{
   const r=await api('/api/book',body),done={kind:r.kind,text};
